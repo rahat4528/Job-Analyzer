@@ -2600,8 +2600,12 @@ body {
           </div>
 
           <div class="form-group" style="position: relative;">
-            <label for="input-skills">Target Skills (comma-separated)</label>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <label for="input-skills" style="margin:0;">Target Skills (comma-separated)</label>
+              <button type="button" id="btn-open-resume-modal" class="btn btn-secondary btn-xs" style="font-size:10.5px; padding:2px 8px;">📄 Import CV / Gap</button>
+            </div>
             <input type="text" id="input-skills" class="form-input" placeholder="e.g. C++ Developer, Python Developer" value="">
+            <div id="market-skill-gap-banner" style="display:none; margin-top:8px; padding:8px 10px; border-radius:6px; background:rgba(99,102,241,0.1); border:1px solid rgba(99,102,241,0.28); font-size:11px; color:#cbd5e1;"></div>
           </div>
 
           <div class="form-group">
@@ -2825,8 +2829,10 @@ body {
       <div class="glass-card">
         <div class="section-title">
           <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-          8-Stage Application Lifecycle Tracker
+          8-Stage Application Lifecycle Tracker (Drag &amp; Drop Supported)
         </div>
+
+        <div id="tracker-reminders-banner" style="display:none; margin-bottom:14px; padding:10px 14px; border-radius:8px; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.35); font-size:12px; color:#fde68a;"></div>
 
         <div class="tracker-pipeline-board">
           <div class="pipeline-column" data-status="Saved">
@@ -2939,6 +2945,11 @@ body {
             <tr><td>Bangladeshi Taka</td><td>BDT (Tk.)</td><td>0.0083</td><td>Tk. 12,000,000 (~1 Crore BDT)</td><td>12,000,000 BDT</td></tr>
           </tbody>
         </table>
+      </div>
+
+      <div id="bd-analytics-panel" class="glass-card" style="margin-top: 20px;">
+        <div class="section-title">🇧🇩 Bangladesh Market Slice (Local vs. Worldwide Remote-Eligible)</div>
+        <div id="bd-analytics-body" style="font-size: 13px; color: var(--text-secondary);">Loading Bangladesh market metrics...</div>
       </div>
     </div>
 
@@ -3495,6 +3506,20 @@ LIMIT 15;</code></pre>
           <label>Recruiter / Contact</label>
           <input type="text" id="track-modal-recruiter" class="form-input" placeholder="e.g. Jane Doe (Tech Recruiter)">
         </div>
+        <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px;">
+          <div class="form-group">
+            <label style="font-size:11px;">Applied Date</label>
+            <input type="date" id="track-modal-app-date" class="form-input" style="font-size:12px;">
+          </div>
+          <div class="form-group">
+            <label style="font-size:11px;">Interview Date</label>
+            <input type="date" id="track-modal-interview-date" class="form-input" style="font-size:12px;">
+          </div>
+          <div class="form-group">
+            <label style="font-size:11px;">Follow-up Date</label>
+            <input type="date" id="track-modal-followup-date" class="form-input" style="font-size:12px;">
+          </div>
+        </div>
         <div class="form-group">
           <label>Notes & Follow-up</label>
           <textarea id="track-modal-notes" class="paste-textarea" style="height: 80px;" placeholder="Add interview feedback, salary discussed, follow-up dates..."></textarea>
@@ -3609,6 +3634,43 @@ LIMIT 15;</code></pre>
             </a>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- Resume / CV Import & Skill-Gap Modal (2.4) -->
+    <div id="resume-modal" class="modal-backdrop">
+      <div class="modal-window">
+        <div class="modal-header">
+          <div>
+            <h3 style="margin:0; font-size:16px;">Import CV / Resume &amp; Skill-Gap Analysis</h3>
+            <p style="font-size:11.5px; color:var(--text-muted); margin:3px 0 0 0;">Auto-extracts skills, experience &amp; education and benchmarks against 34,979 AI/data postings</p>
+          </div>
+          <button id="btn-close-resume-modal" class="close-btn">&times;</button>
+        </div>
+        <div class="form-group" style="margin-bottom:10px;">
+          <label style="font-size:12px;">Upload .txt/.md CV or paste resume text below:</label>
+          <input type="file" id="resume-file-input" accept=".txt,.md" class="form-input" style="font-size:12px; padding:6px;">
+        </div>
+        <textarea id="resume-paste-text" class="paste-textarea" style="height:150px;" placeholder="Paste your CV/resume text here (skills, projects, internships, years of experience)..."></textarea>
+        <div id="resume-parse-result" style="display:none; margin-top:10px; padding:10px 12px; border-radius:8px; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.3); font-size:12px;"></div>
+        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:12px;">
+          <button id="btn-cancel-resume" class="btn btn-secondary">Close</button>
+          <button id="btn-submit-resume" class="btn btn-primary">Extract &amp; Apply to Profile</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Company Live Profile Modal (2.9) -->
+    <div id="company-detail-modal" class="modal-backdrop">
+      <div class="modal-window apply-modal-window">
+        <div class="modal-header">
+          <div>
+            <h3 id="company-modal-title" style="margin:0; font-size:16px;">Company Profile</h3>
+            <p id="company-modal-subtitle" style="font-size:11.5px; color:var(--text-muted); margin:3px 0 0 0;">Live verified openings &amp; hiring profile</p>
+          </div>
+          <button id="btn-close-company-modal" class="close-btn">&times;</button>
+        </div>
+        <div id="company-modal-body" style="padding:16px 20px; max-height:70vh; overflow-y:auto;"></div>
       </div>
     </div>
   </div>

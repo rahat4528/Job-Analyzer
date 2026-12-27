@@ -552,6 +552,35 @@ function initEventListeners() {
   const btnEvalAlerts = document.getElementById("btn-evaluate-alerts");
   if (btnEvalAlerts) btnEvalAlerts.addEventListener("click", handleEvaluateAlerts);
 
+  // Resume / CV Modal (2.4)
+  const rModal = document.getElementById("resume-modal");
+  const btnOpenResume = document.getElementById("btn-open-resume-modal");
+  if (btnOpenResume && rModal) btnOpenResume.addEventListener("click", () => rModal.classList.add("show"));
+  const btnCloseResume = document.getElementById("btn-close-resume-modal");
+  if (btnCloseResume && rModal) btnCloseResume.addEventListener("click", () => rModal.classList.remove("show"));
+  const btnCancelResume = document.getElementById("btn-cancel-resume");
+  if (btnCancelResume && rModal) btnCancelResume.addEventListener("click", () => rModal.classList.remove("show"));
+  const btnSubmitResume = document.getElementById("btn-submit-resume");
+  if (btnSubmitResume) btnSubmitResume.addEventListener("click", handleResumeImport);
+  const resumeFileInput = document.getElementById("resume-file-input");
+  if (resumeFileInput) {
+    resumeFileInput.addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const ta = document.getElementById("resume-paste-text");
+        if (ta) ta.value = String(reader.result || "").slice(0, 30000);
+      };
+      reader.readAsText(f);
+    });
+  }
+
+  // Company Live Profile Modal (2.9)
+  const cModal = document.getElementById("company-detail-modal");
+  const btnCloseComp = document.getElementById("btn-close-company-modal");
+  if (btnCloseComp && cModal) btnCloseComp.addEventListener("click", () => cModal.classList.remove("show"));
+
   // Category Tabs (Functional vs Special vs Global) - guarded if taxonomy card is not present
   const tabFunc = document.getElementById("tab-functional");
   if (tabFunc) tabFunc.addEventListener("click", () => switchTab("Functional"));
@@ -1246,10 +1275,61 @@ async function loadTrackedJobsView() {
 
     document.getElementById("tracker-count").textContent = tracked.length;
 
+    const remindersBanner = document.getElementById("tracker-reminders-banner");
+    if (remindersBanner) {
+      const reminders = [];
+      const nowMs = Date.now();
+      const todayIso = new Date().toISOString().split("T")[0];
+      tracked.forEach(item => {
+        if (["Applied", "Interview", "Technical Test"].includes(item.status)) {
+          if (item.followup_date && item.followup_date <= todayIso) {
+            reminders.push(`Follow-up due (${escapeHtml(item.followup_date)}) for <strong>${escapeHtml(item.title || item.job_id)}</strong>`);
+          } else if (item.updated_at) {
+            const ageDays = Math.floor((nowMs - new Date(item.updated_at).getTime()) / 86400000);
+            if (ageDays >= 7) {
+              reminders.push(`${escapeHtml(item.status)} ${ageDays}d ago — consider following up on <strong>${escapeHtml(item.title || item.job_id)}</strong>`);
+            }
+          }
+        }
+      });
+      if (reminders.length) {
+        remindersBanner.style.display = "block";
+        remindersBanner.innerHTML = `⏰ <strong>Reminders (${reminders.length}):</strong> ${reminders.slice(0, 3).join(" · ")}`;
+      } else {
+        remindersBanner.style.display = "none";
+      }
+    }
+
     stages.forEach(stage => {
       const items = tracked.filter(t => t.status === stage.status);
       const colEl = document.querySelector(`.pipeline-column[data-status="${stage.status}"] .pipe-count`);
       if (colEl) colEl.textContent = items.length;
+
+      const colNode = document.querySelector(`.pipeline-column[data-status="${stage.status}"]`);
+      if (colNode && !colNode.dataset.dndBound) {
+        colNode.dataset.dndBound = "true";
+        colNode.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          colNode.style.outline = "2px dashed var(--accent-indigo)";
+        });
+        colNode.addEventListener("dragleave", () => {
+          colNode.style.outline = "";
+        });
+        colNode.addEventListener("drop", async (e) => {
+          e.preventDefault();
+          colNode.style.outline = "";
+          const draggedJobId = e.dataTransfer ? e.dataTransfer.getData("text/plain") : "";
+          const targetStatus = colNode.getAttribute("data-status");
+          if (!draggedJobId || !targetStatus) return;
+          await apiFetch("/api/global/tracker", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ job_id: draggedJobId, status: targetStatus, score: 0.85 })
+          });
+          loadTrackedJobsCount();
+          loadTrackedJobsView();
+        });
+      }
 
       const itemsContainer = document.getElementById(stage.id);
       if (!itemsContainer) return;
@@ -1260,9 +1340,10 @@ async function loadTrackedJobsView() {
       }
 
       itemsContainer.innerHTML = items.map(item => `
-        <div class="tracker-card" onclick="openTrackModal('${escapeHtml(item.job_id)}', '${escapeHtml(item.title || item.job_id)}', '${escapeHtml(item.company_name || '')}', ${Number(item.score) || 0})">
+        <div class="tracker-card" draggable="true" ondragstart="event.dataTransfer && event.dataTransfer.setData('text/plain', '${escapeHtml(item.job_id)}')" onclick="openTrackModal('${escapeHtml(item.job_id)}', '${escapeHtml(item.title || item.job_id)}', '${escapeHtml(item.company_name || '')}', ${Number(item.score) || 0})">
           <div class="tracker-card-title">${escapeHtml(item.title || item.job_id)}</div>
           <div class="tracker-card-company">${escapeHtml(item.company_name || '')} · ${escapeHtml(item.country || '')}</div>
+          ${item.followup_date ? `<div style="font-size: 10.5px; color: #fcd34d; margin-bottom: 4px;">📅 Follow-up: ${escapeHtml(item.followup_date)}</div>` : ''}
           ${item.notes ? `<div style="font-size: 11px; color: var(--text-secondary); margin-bottom: 6px; font-style: italic;">"${escapeHtml(item.notes)}"</div>` : ''}
           <div class="tracker-card-footer">
             <span>${escapeHtml(item.updated_at ? item.updated_at.split('T')[0] : 'Recently')}</span>
@@ -1302,6 +1383,9 @@ async function handleSaveTrackStage() {
   const status = document.getElementById("track-modal-status").value;
   const recruiter = document.getElementById("track-modal-recruiter").value;
   const notes = document.getElementById("track-modal-notes").value;
+  const appDate = document.getElementById("track-modal-app-date") ? document.getElementById("track-modal-app-date").value || null : null;
+  const intDate = document.getElementById("track-modal-interview-date") ? document.getElementById("track-modal-interview-date").value || null : null;
+  const followDate = document.getElementById("track-modal-followup-date") ? document.getElementById("track-modal-followup-date").value || null : null;
 
   try {
     const res = await apiFetch("/api/global/tracker", {
@@ -1312,6 +1396,9 @@ async function handleSaveTrackStage() {
         status: status,
         recruiter_info: recruiter,
         notes: notes,
+        application_date: appDate,
+        interview_date: intDate,
+        followup_date: followDate,
         score: 0.85
       })
     });
@@ -1517,6 +1604,15 @@ function renderTrustPanel(detail) {
     </div>
   `).join("");
 
+  const sg = detail.skill_gap || null;
+  const skillGapHtml = (sg && sg.total_required > 0)
+    ? `<div style="margin-bottom:10px; font-size:11.5px; background:rgba(99,102,241,0.08); padding:7px 10px; border-radius:6px;">
+        <strong>Skill Gap (${sg.match_count}/${sg.total_required} matched):</strong>
+        ${sg.matched_skills.length ? `<span style="color:#6ee7b7;">Matched: ${escapeHtml(sg.matched_skills.join(", "))}</span>` : ''}
+        ${sg.missing_skills.length ? ` · <span style="color:#fcd34d;">Missing: ${escapeHtml(sg.missing_skills.slice(0, 6).join(", "))}</span>` : ''}
+      </div>`
+    : '';
+
   trustBox.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
       <strong style="font-size:12.5px; color:#fff;">🛡️ Job Detail &amp; Trust Panel</strong>
@@ -1527,6 +1623,7 @@ function renderTrustPanel(detail) {
       </span>
     </div>
     <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px;">${scoreBars}</div>
+    ${skillGapHtml}
     <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:8px; font-size:11.5px; margin-bottom:10px;">
       <div style="background:rgba(255,255,255,0.03); padding:8px 10px; border-radius:6px;">
         <div style="color:#94a3b8; font-weight:600; margin-bottom:2px;">Eligibility &amp; Policy (${escapeHtml(elig.remote_policy || "N/A")})</div>
@@ -1675,8 +1772,89 @@ async function loadMarketAnalytics() {
     document.getElementById("stat-total-jobs").textContent = data.total_openings || 0;
     document.getElementById("stat-transparency").textContent = `${data.transparency_rate || 0}%`;
     document.getElementById("stat-median-salary").textContent = `${(data.median_salary_bdt || 0).toLocaleString()} BDT`;
+
+    const bdBody = document.getElementById("bd-analytics-body");
+    if (bdBody) {
+      const bdRes = await fetch("/api/analytics/bangladesh");
+      if (bdRes.ok) {
+        const bd = await bdRes.json();
+        const bdMed = (bd.bd_local_monthly_bdt && bd.bd_local_monthly_bdt.median) ? `৳${Number(bd.bd_local_monthly_bdt.median).toLocaleString()}/mo` : "N/A";
+        const remMed = (bd.remote_eligible_annual_usd && bd.remote_eligible_annual_usd.median) ? `$${Number(bd.remote_eligible_annual_usd.median).toLocaleString()}/yr` : "N/A";
+        const catsHtml = (bd.top_categories || []).map(c => `<span class="skill-tag">${escapeHtml(c.category)}: ${c.openings}</span>`).join(" ");
+        const empHtml = (bd.top_employers || []).map(e => `<span class="skill-tag">${escapeHtml(e.company)} (${e.openings})</span>`).join(" ");
+        bdBody.innerHTML = `
+          <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:12px;">
+            <div style="background:rgba(255,255,255,0.03); padding:10px; border-radius:8px;">
+              <div style="font-size:11px; color:var(--text-muted);">Local BD Openings</div>
+              <strong style="font-size:18px; color:#fff;">${Number(bd.local_bd_openings || 0)}</strong>
+              <div style="font-size:11px; color:#6ee7b7;">Median: ${bdMed}</div>
+            </div>
+            <div style="background:rgba(255,255,255,0.03); padding:10px; border-radius:8px;">
+              <div style="font-size:11px; color:var(--text-muted);">Worldwide Remote-Eligible</div>
+              <strong style="font-size:18px; color:#fff;">${Number(bd.worldwide_remote_eligible_openings || 0)}</strong>
+              <div style="font-size:11px; color:#a5b4fc;">Median: ${remMed}</div>
+            </div>
+          </div>
+          <div style="margin-bottom:8px;"><strong>Top BD Categories:</strong> ${catsHtml || "No local categories indexed yet"}</div>
+          <div><strong>Top BD Employers:</strong> ${empHtml || "No local employers indexed yet"}</div>
+        `;
+      }
+    }
   } catch (err) {
     console.error("Error loading analytics:", err);
+  }
+}
+
+async function handleResumeImport() {
+  const ta = document.getElementById("resume-paste-text");
+  const out = document.getElementById("resume-parse-result");
+  const text = ta ? ta.value.trim() : "";
+  if (text.length < 20) {
+    alert("Please paste at least 20 characters of CV/resume text.");
+    return;
+  }
+  try {
+    const res = await apiFetch("/api/profile/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not parse resume");
+
+    const skills = data.skills || [];
+    const skillsInput = document.getElementById("input-skills");
+    if (skillsInput) skillsInput.value = skills.join(", ");
+    if (window.skillAutocomplete) {
+      window.skillAutocomplete.tags = [...skills];
+      window.skillAutocomplete.renderTags();
+    }
+
+    const expSlider = document.getElementById("input-experience");
+    const expLabel = document.getElementById("label-experience");
+    if (expSlider && typeof data.experience_years === "number") {
+      expSlider.value = Math.min(15, Math.max(0, data.experience_years));
+      if (expLabel) expLabel.textContent = `${expSlider.value}y`;
+    }
+
+    const gap = data.market_skill_gap || {};
+    const missingNames = (gap.missing_high_impact_skills || []).map(x => `${x.skill} (${x.demand_pct}%)`).join(", ");
+    if (out) {
+      out.style.display = "block";
+      out.innerHTML = `
+        <strong>Extracted ${skills.length} skills</strong> · Experience: <strong>${Number(data.experience_years || 0)}y</strong> · Education: <strong>${escapeHtml(data.education_level || "")}</strong><br>
+        Market Readiness: <strong>${Number(gap.readiness_pct || 0)}%</strong> (${gap.covered_count || 0}/${gap.top_skills_checked || 12} top AI/Data skills)<br>
+        ${missingNames ? `High-impact gaps: <span style="color:#fcd34d;">${escapeHtml(missingNames)}</span>` : "All top market skills covered!"}
+      `;
+    }
+    const banner = document.getElementById("market-skill-gap-banner");
+    if (banner) {
+      banner.style.display = "block";
+      banner.innerHTML = `CV Profile Active (${skills.length} skills, ${Number(data.experience_years || 0)}y) · ${missingNames ? `Market gaps: <span style="color:#fcd34d;">${escapeHtml(missingNames)}</span>` : "Top skills covered"}`;
+    }
+    loadJobs();
+  } catch (err) {
+    alert("Resume parse error: " + err.message);
   }
 }
 
@@ -2017,8 +2195,8 @@ async function loadCompaniesView() {
           <a href="${safeUrl(c.careers_url && c.careers_url !== 'not verified' ? c.careers_url : c.website)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" style="flex: 1; text-align: center; text-decoration: none;">
             Official Careers ↗
           </a>
-          <button class="btn btn-secondary btn-sm company-search-btn" data-company="${escapeHtml(c.name)}" style="flex: 1;">
-            Search Openings
+          <button class="btn btn-secondary btn-sm company-profile-btn" data-company="${escapeHtml(c.name)}" style="flex: 1;">
+            Live Openings
           </button>
         </div>
       </div>
@@ -2026,6 +2204,12 @@ async function loadCompaniesView() {
 
     if (!container._hasClickDelegate) {
       container.addEventListener("click", (e) => {
+        const profBtn = e.target.closest(".company-profile-btn");
+        if (profBtn) {
+          const compName = profBtn.getAttribute("data-company");
+          if (compName) openCompanyDetailModal(compName);
+          return;
+        }
         const btn = e.target.closest(".company-search-btn");
         if (btn) {
           const compName = btn.getAttribute("data-company");
@@ -2036,6 +2220,60 @@ async function loadCompaniesView() {
     }
   } catch (err) {
     container.innerHTML = `<div class="error-box" style="grid-column: 1 / -1;">Error loading companies: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function openCompanyDetailModal(companyName) {
+  const modal = document.getElementById("company-detail-modal");
+  const titleEl = document.getElementById("company-modal-title");
+  const subEl = document.getElementById("company-modal-subtitle");
+  const bodyEl = document.getElementById("company-modal-body");
+  if (!modal || !bodyEl) return;
+
+  if (titleEl) titleEl.textContent = companyName;
+  if (subEl) subEl.textContent = "Loading live openings...";
+  bodyEl.innerHTML = `<div class="loading-container"><div class="loader-spinner"></div></div>`;
+  modal.classList.add("show");
+
+  try {
+    const res = await fetch(`/api/companies/${encodeURIComponent(companyName)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Company not found");
+
+    const c = data.company || {};
+    const openings = data.live_openings || [];
+    const lastChecked = data.last_checked_at ? escapeHtml(new Date(data.last_checked_at).toLocaleString()) : "Not yet indexed";
+    if (subEl) subEl.textContent = `${c.industry || "Technology"} · ${c.workplace_type || "Remote"} · Last checked: ${lastChecked}`;
+
+    const openingsHtml = openings.length
+      ? openings.map(j => `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--border-subtle); border-radius:8px; margin-bottom:8px; background:rgba(255,255,255,0.03);">
+            <div>
+              <strong style="color:#fff;">${escapeHtml(j.title)}</strong>
+              <div style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(j.location || j.country)} · ${escapeHtml(j.workplace_type)} · ${escapeHtml(j.salary ? j.salary.raw_text : "Negotiable")}</div>
+            </div>
+            <button type="button" class="btn btn-primary btn-xs" onclick="document.getElementById('company-detail-modal').classList.remove('show'); openApplyFlowModal('${escapeHtml(j.id)}');">Details &amp; Apply ↗</button>
+          </div>
+        `).join("")
+      : `<div style="font-size:12.5px; color:var(--text-muted); padding:12px; background:rgba(255,255,255,0.02); border-radius:8px;">No live openings currently indexed in local catalog. Visit the official careers page below to check directly.</div>`;
+
+    bodyEl.innerHTML = `
+      <div style="margin-bottom:14px; font-size:12.5px; color:var(--text-secondary);">
+        <div><strong>Location:</strong> ${escapeHtml(c.location || "Remote")} · <strong>Remote Policy:</strong> ${escapeHtml(c.remote_policy || "N/A")}</div>
+        <div style="margin-top:4px;"><strong>Typical Roles:</strong> ${escapeHtml((c.typical_roles || []).join(", "))}</div>
+        <div style="margin-top:4px;"><strong>Public Salary Range:</strong> ${escapeHtml(c.salary_range || "not verified")}</div>
+      </div>
+      <div style="margin-bottom:14px;">
+        <strong style="display:block; margin-bottom:8px; font-size:13px; color:#fff;">Real Live Openings (${openings.length})</strong>
+        ${openingsHtml}
+      </div>
+      <div style="display:flex; gap:10px; justify-content:flex-end;">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('company-detail-modal').classList.remove('show'); filterByCompany('${escapeHtml(c.name || companyName)}');">Search in Explorer</button>
+        <a href="${safeUrl(c.careers_url && c.careers_url !== 'not verified' ? c.careers_url : c.website)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Official Careers Page ↗</a>
+      </div>
+    `;
+  } catch (err) {
+    bodyEl.innerHTML = `<div class="error-box">${escapeHtml(err.message)}</div>`;
   }
 }
 

@@ -1308,3 +1308,103 @@ def get_market_analytics(category_id: Optional[int] = None, include_sample: bool
         "experience_breakdown": exp_dist,
         "experience_distribution": exp_dist
     }
+
+
+def get_bangladesh_market_analytics() -> Dict[str, Any]:
+    """
+    2.7 Bangladesh Market Slice:
+    Aggregates local Bangladesh postings (BDJobs & BD locations) vs Worldwide Remote-Eligible jobs
+    from the live SQLite catalog, including category breakdown, experience bands, and canonical salaries.
+    """
+    init_db()
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    base_filter = "COALESCE(is_sample, 0) = 0 AND COALESCE(is_user_submitted, 0) = 0"
+    bd_filter = f"{base_filter} AND (country = 'Bangladesh' OR source = 'BDJobs')"
+    remote_elig_filter = f"{base_filter} AND workplace_type = 'Remote' AND (remote_policy = 'Worldwide' OR accepts_international = 1)"
+
+    bd_total = cursor.execute(f"SELECT COUNT(*) FROM jobs WHERE {bd_filter}").fetchone()[0]
+    remote_elig_total = cursor.execute(f"SELECT COUNT(*) FROM jobs WHERE {remote_elig_filter}").fetchone()[0]
+
+    bd_cat_rows = cursor.execute(
+        f"""
+        SELECT COALESCE(category_name, 'Other') as category_name, COUNT(*) as cnt
+        FROM jobs WHERE {bd_filter}
+        GROUP BY category_name ORDER BY cnt DESC LIMIT 8
+        """
+    ).fetchall()
+    top_categories = [{"category": r["category_name"], "openings": r["cnt"]} for r in bd_cat_rows]
+
+    bd_exp_rows = cursor.execute(
+        f"""
+        SELECT COALESCE(experience_level, 'Unknown') as exp_level, COUNT(*) as cnt
+        FROM jobs WHERE {bd_filter}
+        GROUP BY exp_level ORDER BY cnt DESC
+        """
+    ).fetchall()
+    exp_breakdown = {r["exp_level"]: r["cnt"] for r in bd_exp_rows}
+
+    bd_comp_rows = cursor.execute(
+        f"""
+        SELECT company_name, COUNT(*) as cnt
+        FROM jobs WHERE {bd_filter}
+        GROUP BY company_name ORDER BY cnt DESC LIMIT 6
+        """
+    ).fetchall()
+    top_bd_employers = [{"company": r["company_name"], "openings": r["cnt"]} for r in bd_comp_rows]
+
+    bd_sal_rows = cursor.execute(
+        f"""
+        SELECT salary_bdt_min, salary_bdt_max
+        FROM jobs WHERE {bd_filter} AND salary_disclosed = 1 AND salary_bdt_min IS NOT NULL
+        """
+    ).fetchall()
+    bd_monthly_mids = [
+        ((r["salary_bdt_min"] + (r["salary_bdt_max"] or r["salary_bdt_min"])) / 2.0) / 12.0
+        for r in bd_sal_rows
+    ]
+
+    rem_sal_rows = cursor.execute(
+        f"""
+        SELECT salary_usd_min, salary_usd_max
+        FROM jobs WHERE {remote_elig_filter} AND salary_disclosed = 1 AND salary_usd_min IS NOT NULL
+        """
+    ).fetchall()
+    rem_usd_mids = [
+        (r["salary_usd_min"] + (r["salary_usd_max"] or r["salary_usd_min"])) / 2.0
+        for r in rem_sal_rows
+    ]
+
+    conn.close()
+
+    return {
+        "local_bd_openings": bd_total,
+        "worldwide_remote_eligible_openings": remote_elig_total,
+        "bd_local_monthly_bdt": _compute_salary_summary(bd_monthly_mids),
+        "remote_eligible_annual_usd": _compute_salary_summary(rem_usd_mids),
+        "top_categories": top_categories,
+        "experience_breakdown": exp_breakdown,
+        "top_employers": top_bd_employers,
+        "generated_at": datetime.now(timezone.utc).isoformat()
+    }
+
+
+def get_company_live_openings(company_name: str, limit: int = 25) -> List[NormalizedJob]:
+    """2.9 Fetch real non-sample live openings for a specific company from SQLite."""
+    init_db()
+    conn = get_connection()
+    esc = _escape_like(company_name.strip())
+    rows = conn.cursor().execute(
+        """
+        SELECT * FROM jobs
+        WHERE COALESCE(is_sample, 0) = 0
+          AND COALESCE(is_user_submitted, 0) = 0
+          AND (LOWER(company_name) = LOWER(?) OR company_name LIKE ? ESCAPE '\\')
+        ORDER BY publish_date DESC, rowid DESC
+        LIMIT ?
+        """,
+        (company_name.strip(), f"%{esc}%", max(1, min(limit, 50)))
+    ).fetchall()
+    conn.close()
+    return [row_to_normalized_job(r, "Bangladesh") for r in rows]

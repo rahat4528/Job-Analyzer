@@ -21,9 +21,11 @@ from core.db import (
     list_alert_subscriptions, create_alert_subscription, update_alert_subscription,
     delete_alert_subscription, list_alert_matches, unsubscribe_by_token,
     mark_alert_matches_read, backfill_experience_levels,
-    expire_stale_jobs, VALID_TRACKER_STAGES
+    expire_stale_jobs, get_bangladesh_market_analytics,
+    get_company_live_openings, VALID_TRACKER_STAGES
 )
 from core.notifier import evaluate_and_notify
+from core.resume_parser import parse_resume_text, analyze_job_skill_gap
 from core.source_registry import source_registry
 from ingestion.pipeline import ingestion_pipeline
 from core.normalizer import EXCHANGE_RATES_TO_USD, EXCHANGE_RATE_METADATA, evaluate_candidate_eligibility
@@ -176,6 +178,9 @@ class CreateAlertRequest(BaseModel):
 class UpdateAlertRequest(BaseModel):
     title: Optional[str] = Field(None, min_length=1, max_length=200)
     is_active: Optional[bool] = None
+
+class ResumeImportRequest(BaseModel):
+    text: str = Field(..., min_length=20, max_length=30000)
 
 class ResolveApplyRequest(BaseModel):
     job_id: str = ""
@@ -803,9 +808,17 @@ def get_job_detail_with_trust_panel(
         or (job.publish_date.isoformat() if job.publish_date else None)
     )
 
+    skill_gap = analyze_job_skill_gap(
+        user_skills=skills_list,
+        job_skills=job.skills_required,
+        job_context=job.job_context,
+        job_title=job.title
+    )
+
     return {
         "job": job.model_dump(),
         "score": scored.score.model_dump(),
+        "skill_gap": skill_gap,
         "trust_panel": {
             "source": job.source,
             "source_reliability": job.source_reliability,
@@ -1068,9 +1081,23 @@ def get_job_application_flow(job_id: str):
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+@app.post("/api/profile/resume")
+def import_resume_profile(request: Request, payload: ResumeImportRequest):
+    """2.4 Extract skills, experience, education, and empirical market skill gap from CV text."""
+    _check_rate_limit(request, "resume_parse", max_requests=30, window_seconds=60)
+    try:
+        return parse_resume_text(payload.text)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
 @app.get("/api/analytics")
 def get_analytics(category_id: Optional[int] = None, demo: bool = Query(False)):
     return get_market_analytics(category_id, include_sample=bool(demo))
+
+@app.get("/api/analytics/bangladesh")
+def get_bangladesh_analytics():
+    """2.7 Bangladesh-specific market analytics comparing local vs worldwide remote-eligible jobs."""
+    return get_bangladesh_market_analytics()
 
 @app.get("/api/tracker")
 def list_tracked_jobs(request: Request):
@@ -1137,6 +1164,33 @@ def list_companies(
     return {
         "total": len(filtered),
         "companies": filtered
+    }
+
+@app.get("/api/companies/{company_name}")
+def get_company_detail(company_name: str):
+    """2.9 Company profile page with real live openings from SQLite (no sample postings)."""
+    if not os.path.exists(COMPANIES_PATH):
+        raise HTTPException(status_code=404, detail="Company directory unavailable")
+    try:
+        with open(COMPANIES_PATH, "r", encoding="utf-8") as f:
+            comps = json.load(f)
+    except Exception:
+        comps = []
+
+    target = company_name.strip().lower()
+    matched = next(
+        (c for c in comps if c.get("name", "").lower() == target or c.get("name", "").lower().replace(" ", "-") == target),
+        None
+    )
+    if not matched:
+        raise HTTPException(status_code=404, detail=f"Company '{company_name}' not found")
+
+    live_jobs = get_company_live_openings(matched["name"], limit=25)
+    return {
+        "company": matched,
+        "live_openings_count": len(live_jobs),
+        "live_openings": [j.model_dump() for j in live_jobs],
+        "last_checked_at": max((j.collected_at.isoformat() for j in live_jobs if j.collected_at), default=None)
     }
 
 
