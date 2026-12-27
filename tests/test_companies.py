@@ -56,24 +56,23 @@ def test_api_companies_endpoint():
     assert d_filter["companies"][0]["name"] == "Basecamp"
     assert "https://basecamp.com" in d_filter["companies"][0]["website"]
 
-def test_curated_companies_connector():
+def test_curated_companies_connector_marked_sample():
     connector = CuratedCompaniesConnector()
     jobs = connector.fetch_jobs(limit=100)
     assert len(jobs) >= 70
+    assert all(j.is_sample is True for j in jobs)
     job_companies = set(j.company.name for j in jobs)
     assert "10up" in job_companies
     assert "Basecamp" in job_companies
     assert "Bairesdev" in job_companies
 
-def test_database_has_all_user_companies():
-    conn = sqlite3.connect("data/jobs.db")
-    cur = conn.cursor()
-    cur.execute("SELECT DISTINCT company_name FROM jobs")
-    db_companies = set(r[0] for r in cur.fetchall())
-    conn.close()
-
-    for comp in USER_COMPANIES:
-        assert comp in db_companies, f"Company {comp} missing from jobs database!"
+def test_live_search_excludes_sample_curated_jobs_by_default():
+    res = client.get("/api/global/search?limit=100")
+    assert res.status_code == 200
+    data = res.json()
+    for r in data["results"]:
+        assert r["job"]["is_sample"] is False
+        assert not r["job"]["id"].startswith("curated-")
 
 def test_global_search_sort_by_salary():
     res = client.get("/api/global/search?sort_by=salary_desc&limit=10")

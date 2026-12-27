@@ -22,6 +22,8 @@ class GlobalJobAggregator:
             WeWorkRemotelyConnector(),
             IndeedGlobalConnector(),
             CompanyDirectConnector(),
+        ]
+        self.sample_connectors: List[BaseJobConnector] = [
             CuratedCompaniesConnector()
         ]
         self.source_health: Dict[str, Dict[str, Any]] = {
@@ -51,6 +53,7 @@ class GlobalJobAggregator:
         country: Optional[str] = None,
         remote_only: bool = False,
         include_bdjobs: bool = True,
+        include_sample: bool = False,
         category_id: Optional[int] = None,
         limit_per_source: int = 50
     ) -> List[NormalizedJob]:
@@ -84,23 +87,25 @@ class GlobalJobAggregator:
                 self.source_health["BDJobs"] = {"status": "unavailable", "message": str(e)}
                 self.unavailable_sources.append({"source": "BDJobs", "reason": f"Feed temporarily slow or unreachable ({e})"})
 
-            # Partner portals (Skill.jobs, Chakri)
-            try:
-                if category_id:
-                    partner_jobs = fetch_sample_partner_jobs(category_id, "Industry Sector")
-                else:
-                    partner_jobs = fetch_all_partner_jobs()
-                all_jobs.extend(partner_jobs)
-                self.source_health["Skill.jobs"] = {"status": "online", "message": "Partner catalog active"}
-                self.source_health["Chakri"] = {"status": "online", "message": "Partner catalog active"}
-            except Exception as e:
-                logger.warning(f"Could not fetch partner jobs: {e}")
-                self.source_health["Skill.jobs"] = {"status": "unavailable", "message": str(e)}
-                self.source_health["Chakri"] = {"status": "unavailable", "message": str(e)}
-                self.unavailable_sources.append({"source": "Partner Portals (Skill.jobs/Chakri)", "reason": str(e)})
+            # Partner portals (Skill.jobs, Chakri) — sample demo data, gated behind include_sample
+            if include_sample:
+                try:
+                    if category_id:
+                        partner_jobs = fetch_sample_partner_jobs(category_id, "Industry Sector")
+                    else:
+                        partner_jobs = fetch_all_partner_jobs()
+                    all_jobs.extend(partner_jobs)
+                    self.source_health["Skill.jobs"] = {"status": "online", "message": "Sample partner catalog active"}
+                    self.source_health["Chakri"] = {"status": "online", "message": "Sample partner catalog active"}
+                except Exception as e:
+                    logger.warning(f"Could not fetch partner jobs: {e}")
+                    self.source_health["Skill.jobs"] = {"status": "unavailable", "message": str(e)}
+                    self.source_health["Chakri"] = {"status": "unavailable", "message": str(e)}
+                    self.unavailable_sources.append({"source": "Partner Portals (Skill.jobs/Chakri)", "reason": str(e)})
 
         # 2. Ingest all registered global connectors
-        for connector in self.connectors:
+        active_connectors = list(self.connectors) + (list(self.sample_connectors) if include_sample else [])
+        for connector in active_connectors:
             try:
                 c_jobs = connector.fetch_jobs(
                     query=query, 

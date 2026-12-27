@@ -2,8 +2,9 @@ import math
 from datetime import datetime, timezone
 from typing import List, Dict, Optional
 from core.models import NormalizedJob, UserProfile, ScoringWeights, ScoreBreakdown, ScoredJob
+from core.normalizer import convert_to_usd, convert_usd_to_bdt
 
-# Category salary benchmarks in BDT for typical mid-level openings
+# Category salary benchmarks in BDT (monthly) for typical mid-level openings
 CATEGORY_SALARY_BENCHMARKS = {
     8: 75000,    # IT/Telecommunication
     1: 55000,    # Accounting/Finance
@@ -29,6 +30,35 @@ EMPLOYER_TIER_SCORES = {
     "Startup": 0.70,
     "SME": 0.60,
     "Confidential": 0.25
+}
+
+SKILL_SYNONYMS = {
+    "js": ["js", "javascript"],
+    "javascript": ["javascript", "js"],
+    "ts": ["ts", "typescript"],
+    "typescript": ["typescript", "ts"],
+    "ml": ["ml", "machine learning"],
+    "machine learning": ["machine learning", "ml"],
+    "ai": ["ai", "artificial intelligence"],
+    "artificial intelligence": ["artificial intelligence", "ai"],
+    "py": ["py", "python"],
+    "python": ["python", "py"],
+    "k8s": ["k8s", "kubernetes"],
+    "kubernetes": ["kubernetes", "k8s"],
+    "postgres": ["postgres", "postgresql"],
+    "postgresql": ["postgresql", "postgres"],
+    "c++": ["c++", "cpp"],
+    "cpp": ["cpp", "c++"],
+    "c#": ["c#", "csharp"],
+    "csharp": ["csharp", "c#"],
+    "node": ["node", "node.js", "nodejs"],
+    "node.js": ["node.js", "nodejs", "node"],
+    "nodejs": ["nodejs", "node.js", "node"],
+    "react": ["react", "reactjs", "react.js"],
+    "reactjs": ["reactjs", "react", "react.js"],
+    "aws": ["aws", "amazon web services"],
+    "gcp": ["gcp", "google cloud", "google cloud platform"],
+    "bi": ["bi", "business intelligence", "power bi"]
 }
 
 class JobScorer:
@@ -59,11 +89,22 @@ class JobScorer:
     def calculate_salary_score(self, job: NormalizedJob) -> float:
         if not job.salary.disclosed or not job.salary.min_salary:
             return 0.35  # Opacity penalty for "Negotiable"
-            
-        midpoint = (job.salary.min_salary + (job.salary.max_salary or job.salary.min_salary)) / 2.0
-        benchmark = CATEGORY_SALARY_BENCHMARKS.get(job.category_id, DEFAULT_BENCHMARK)
-        
-        ratio = midpoint / float(benchmark)
+
+        # Use canonical annual BDT equivalents so Tk 75k/mo, $5k/mo, and $120k/yr compare fairly
+        if job.salary.salary_bdt_min is not None:
+            bdt_min = job.salary.salary_bdt_min
+            bdt_max = job.salary.salary_bdt_max or bdt_min
+            annual_bdt_mid = (bdt_min + bdt_max) / 2.0
+        else:
+            raw_mid = (job.salary.min_salary + (job.salary.max_salary or job.salary.min_salary)) / 2.0
+            period = (job.salary.period or "Monthly").lower()
+            annual_raw = raw_mid * 12.0 if period == "monthly" else (raw_mid * 2080.0 if period == "hourly" else raw_mid)
+            annual_bdt_mid = convert_usd_to_bdt(convert_to_usd(annual_raw, job.salary.currency or "BDT"))
+
+        monthly_benchmark = CATEGORY_SALARY_BENCHMARKS.get(job.category_id, DEFAULT_BENCHMARK)
+        annual_benchmark = float(monthly_benchmark) * 12.0
+
+        ratio = annual_bdt_mid / annual_benchmark
         # Base reward for disclosure is 0.70, up to 1.00 for competitive packages
         score = 0.70 + 0.30 * min(1.0, ratio)
         return max(0.40, min(1.0, score))
@@ -73,17 +114,21 @@ class JobScorer:
         cat_fit = 1.0
         if profile.target_category_ids:
             cat_fit = 1.0 if job.category_id in profile.target_category_ids else 0.40
-            
-        # 2. Skill keywords match
+
+        # 2. Skill keywords match (against structured skills_required + title + context, with synonyms)
         skill_score = 0.50
         if profile.skills:
-            searchable_text = f"{job.title} {job.job_context}".lower()
+            structured_skills = [s.strip().lower() for s in (job.skills_required or []) if s]
+            searchable_text = f"{job.title} {' '.join(structured_skills)} {job.job_context}".lower()
             matched_count = 0
             for skill in profile.skills:
                 skill_clean = skill.strip().lower()
-                if skill_clean and skill_clean in searchable_text:
+                if not skill_clean:
+                    continue
+                variants = SKILL_SYNONYMS.get(skill_clean, [skill_clean])
+                if any(v in structured_skills or v in searchable_text for v in variants):
                     matched_count += 1
-            skill_score = matched_count / max(1, len(profile.skills))
+            skill_score = matched_count / max(1, len([s for s in profile.skills if s.strip()]))
             
         # 3. Experience fit
         exp_score = 1.0

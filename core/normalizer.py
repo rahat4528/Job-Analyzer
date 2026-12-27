@@ -24,6 +24,11 @@ EXCHANGE_RATES_TO_USD = {
     "CHF": 1.14
 }
 
+EXCHANGE_RATE_METADATA = {
+    "as_of": "2026-10-01",
+    "source": "Reference FX table (1 USD = 120 BDT)"
+}
+
 COUNTRY_REGIONS = {
     "Bangladesh": "Asia-Pacific",
     "India": "Asia-Pacific",
@@ -72,70 +77,101 @@ def convert_usd_to_bdt(usd_amount: float) -> float:
     return round(usd_amount * 120.0, 2)
 
 def parse_salary(raw_salary: Optional[str], default_currency: str = "BDT") -> SalaryInfo:
-    """Parse global multi-currency salary strings into structured SalaryInfo."""
+    """Parse global multi-currency salary strings into structured canonical SalaryInfo."""
     if not raw_salary:
         return SalaryInfo(disclosed=False, raw_text="Negotiable", salary_type="not_disclosed")
-    
+
     clean_text = raw_salary.strip()
     lower = clean_text.lower()
-    
-    if any(k in lower for k in ["negotiable", "attractive", "company policy", "not disclosed", "confidential", "competitive"]):
+
+    if any(k in lower for k in ["negotiable", "attractive", "company policy", "not disclosed", "confidential", "competitive", "not verified"]):
         return SalaryInfo(disclosed=False, raw_text=clean_text, salary_type="not_disclosed")
-    
-    # Detect currency symbol
+
+    # Detect specific multi-character currency prefixes BEFORE generic '$'
     currency = default_currency
-    if "$" in clean_text or "usd" in lower:
-        currency = "USD"
+    if "s$" in lower or "sgd" in lower:
+        currency = "SGD"
+    elif "a$" in lower or "aud" in lower:
+        currency = "AUD"
+    elif "c$" in lower or "cad" in lower:
+        currency = "CAD"
     elif "€" in clean_text or "eur" in lower:
         currency = "EUR"
     elif "£" in clean_text or "gbp" in lower:
         currency = "GBP"
-    elif "₹" in clean_text or "inr" in lower or "lpa" in lower:
+    elif "₹" in clean_text or "inr" in lower or "lpa" in lower or "lakh" in lower or "lac" in lower:
         currency = "INR"
-    elif "tk" in lower or "bdt" in lower:
+    elif "tk" in lower or "bdt" in lower or "৳" in clean_text:
         currency = "BDT"
-    elif "s$" in clean_text or "sgd" in lower:
-        currency = "SGD"
     elif "aed" in lower:
         currency = "AED"
-    
-    # Handle "k" notation e.g. "$120k - $150k"
+    elif "chf" in lower:
+        currency = "CHF"
+    elif "¥" in clean_text or "jpy" in lower:
+        currency = "JPY"
+    elif "$" in clean_text or "usd" in lower:
+        currency = "USD"
+
+    # 1. Handle "k" notation e.g. "$120k - $150k" or "$5k/mo"
     k_pattern = re.findall(r'(\d+(?:\.\d+)?)\s*k\b', lower)
     if k_pattern:
         numbers = [float(n) * 1000 for n in k_pattern]
+    # 2. Handle Indian Lakhs / LPA ranges e.g. "12 - 18 LPA" or "12-18 Lakhs"
+    elif re.search(r'(?:lpa|lakh|lac)\b', lower):
+        lakh_nums = re.findall(r'\d+(?:\.\d+)?', lower)
+        numbers = [float(n) * 100000 for n in lakh_nums if 0.5 <= float(n) <= 500]
+        currency = "INR"
     else:
-        # Handle Indian Lakhs e.g. "12 - 18 LPA"
-        lakh_pattern = re.findall(r'(\d+(?:\.\d+)?)\s*(?:lpa|lakh|lac)', lower)
-        if lakh_pattern:
-            numbers = [float(n) * 100000 for n in lakh_pattern]
-            currency = "INR"
-        else:
-            normalized = clean_text.replace(",", "")
-            numbers = [float(n) for n in re.findall(r'\b\d{3,8}\b', normalized)]
-    
+        # Strip calendar years (e.g. "Salary 2026 budget 50000") unless directly attached to currency
+        scrubbed = re.sub(
+            r'(?<![$€£₹৳])(?<!usd\s)(?<!eur\s)(?<!gbp\s)(?<!bdt\s)(?<!tk\.\s)(?<!tk\s)\b(?:19\d{2}|20[0-3]\d)\b',
+            ' ',
+            clean_text,
+            flags=re.IGNORECASE
+        )
+        normalized = scrubbed.replace(",", "")
+        numbers = [float(n) for n in re.findall(r'\b\d{3,8}(?:\.\d+)?\b', normalized)]
+
     if not numbers:
         return SalaryInfo(disclosed=False, raw_text=clean_text, salary_type="not_disclosed")
-    
+
     if len(numbers) >= 2:
         min_sal = min(numbers[0], numbers[1])
         max_sal = max(numbers[0], numbers[1])
     else:
         min_sal = numbers[0]
         max_sal = numbers[0]
-        
-    period = "Monthly"
-    if "year" in lower or "annual" in lower or "lpa" in lower or (currency in ["USD", "EUR", "GBP", "CAD", "AUD"] and min_sal >= 20000):
+
+    # Determine pay period explicitly first, then heuristic fallback
+    if any(k in lower for k in ["/mo", "per month", "monthly", "month", "p.m"]):
+        period = "Monthly"
+    elif any(k in lower for k in ["/yr", "per year", "annual", "year", "annum", "lpa", "p.a"]):
         period = "Annual"
-    
-    # Convert to annual for USD/BDT equivalents if monthly
-    annual_min = min_sal * 12 if period == "Monthly" and currency in ["BDT", "INR"] else min_sal
-    annual_max = max_sal * 12 if period == "Monthly" and currency in ["BDT", "INR"] else max_sal
-    
+    elif any(k in lower for k in ["/hr", "per hour", "hourly", "hour"]):
+        period = "Hourly"
+    elif currency in ["USD", "EUR", "GBP", "CAD", "AUD", "SGD", "CHF"]:
+        period = "Annual" if min_sal >= 20000 else "Monthly"
+    elif currency == "INR":
+        period = "Annual" if min_sal >= 200000 else "Monthly"
+    else:
+        period = "Monthly"
+
+    # Canonical annualization across ALL currencies
+    if period == "Monthly":
+        annual_min = min_sal * 12.0
+        annual_max = max_sal * 12.0
+    elif period == "Hourly":
+        annual_min = min_sal * 2080.0
+        annual_max = max_sal * 2080.0
+    else:
+        annual_min = min_sal
+        annual_max = max_sal
+
     usd_min = convert_to_usd(annual_min, currency)
     usd_max = convert_to_usd(annual_max, currency)
     bdt_min = convert_usd_to_bdt(usd_min)
     bdt_max = convert_usd_to_bdt(usd_max)
-    
+
     return SalaryInfo(
         disclosed=True,
         min_salary=min_sal,
@@ -182,25 +218,51 @@ def parse_experience(raw_exp: Optional[str]) -> ExperienceRequirement:
         
     return ExperienceRequirement(min_years=min_y, max_years=max_y, raw_text=clean)
 
-def classify_experience_level(exp: ExperienceRequirement) -> ExperienceLevel:
-    """Categorize experience requirement into career level."""
-    raw = (exp.raw_text or "").lower()
-    if "intern" in raw:
+def classify_experience_level(
+    exp: ExperienceRequirement,
+    title: str = "",
+    context: str = ""
+) -> ExperienceLevel:
+    """Categorize experience requirement into career level using explicit years and title/context cues."""
+    raw = (exp.raw_text or "").lower().strip()
+    title_low = (title or "").lower()
+    ctx_low = (context or "").lower()
+    combined_title = f"{raw} {title_low}"
+
+    # 1. Explicit title / raw_text level markers
+    if re.search(r'\b(intern|internship|trainee|co-op)\b', combined_title):
         return "Internship"
-    if "fresher" in raw or "entry" in raw or "graduate" in raw:
+    if re.search(r'\b(fresher|entry[\s\-]?level|new\s+grad|graduate\s+(?:engineer|developer|analyst|program))\b', combined_title):
         return "Entry Level"
-        
-    min_y = exp.min_years if exp.min_years is not None else 0.0
-    if min_y < 1.0:
-        return "Entry Level"
-    elif min_y <= 2.0:
-        return "Junior"
-    elif min_y <= 5.0:
-        return "Mid Level"
-    elif min_y <= 9.0:
-        return "Senior"
-    else:
+    if re.search(r'\b(vp|vice president|chief|cto|ceo|ciso|head of|director)\b', title_low):
+        return "Executive"
+    if re.search(r'\b(principal|staff|architect|lead|distinguished)\b', combined_title):
         return "Lead / Principal"
+    if re.search(r'\b(senior|sr\.?|iii)\b', combined_title):
+        return "Senior"
+    if re.search(r'\b(junior|jr\.?|associate)\b', combined_title):
+        return "Junior"
+
+    # 2. Numeric years from parsed experience
+    has_numeric_exp = bool(raw and re.search(r'\d', raw))
+    if has_numeric_exp:
+        min_y = exp.min_years if exp.min_years is not None else 0.0
+        if min_y < 1.0:
+            return "Entry Level"
+        elif min_y <= 2.0:
+            return "Junior"
+        elif min_y <= 5.0:
+            return "Mid Level"
+        elif min_y <= 9.0:
+            return "Senior"
+        else:
+            return "Lead / Principal"
+
+    # 3. Secondary context clues if title/raw had none
+    if re.search(r'\b(mid[\s\-]?level|intermediate)\b', f"{combined_title} {ctx_low[:400]}"):
+        return "Mid Level"
+
+    return "Unknown"
 
 def normalize_location(location_str: Optional[str]) -> Tuple[str, str, str]:
     """Extract (city, country, region) from location string."""
@@ -279,75 +341,111 @@ def normalize_location(location_str: Optional[str]) -> Tuple[str, str, str]:
     return city, detected_country, region
 
 def classify_remote_policy(title: str, location: str, context: str = "") -> Tuple[WorkplaceType, RemoteEligibility]:
-    """Intelligently classify workplace mode and candidate remote eligibility."""
+    """Intelligently classify workplace mode and candidate remote eligibility with explicit evidence."""
     combined = f"{title} {location} {context}".lower()
-    
+
     # 1. Check for explicit Worldwide / Anywhere Remote
-    is_worldwide = any(p in combined for p in [
-        "worldwide remote", "remote - worldwide", "work from anywhere", 
-        "remote: anywhere", "anywhere in the world", "global remote", 
-        "remote worldwide", "100% remote (worldwide)"
-    ])
-    
-    # 2. Check for Country-Restricted Remote
-    restricted_countries = []
-    if "remote - us only" in combined or "us only" in combined or "remote (us)" in combined or "remote (usa)" in combined:
-        restricted_countries.append("United States")
-    if "remote - india only" in combined or "remote (india)" in combined or "india only" in combined:
-        restricted_countries.append("India")
-    if "remote - uk only" in combined or "uk only" in combined:
-        restricted_countries.append("United Kingdom")
-    if "remote - germany only" in combined or "germany only" in combined:
-        restricted_countries.append("Germany")
-    if "bangladesh only" in combined:
-        restricted_countries.append("Bangladesh")
-        
+    worldwide_phrases = [
+        "worldwide remote", "remote - worldwide", "remote (worldwide)", "work from anywhere",
+        "remote: anywhere", "anywhere in the world", "global remote",
+        "remote worldwide", "100% remote (worldwide)", "remote from anywhere"
+    ]
+    matched_worldwide = next((p for p in worldwide_phrases if p in combined), None)
+    is_worldwide = matched_worldwide is not None
+
+    # 2. Check for Country-Restricted Remote / Local residency requirements
+    country_restriction_patterns = [
+        ("United States", [
+            "remote - us only", "us only", "usa only", "united states only",
+            "remote (us)", "remote (usa)", "within the us", "within united states",
+            "based in the us", "based in united states", "us residents"
+        ]),
+        ("India", ["remote - india only", "remote (india)", "india only", "within india", "based in india"]),
+        ("United Kingdom", ["remote - uk only", "uk only", "remote (uk)", "within uk", "within united kingdom", "based in the uk"]),
+        ("Germany", ["remote - germany only", "germany only", "remote (germany)", "remote within germany", "within germany", "based in germany"]),
+        ("Canada", ["remote - canada only", "canada only", "remote (canada)", "within canada", "based in canada"]),
+        ("Australia", ["remote - australia only", "australia only", "within australia", "based in australia"]),
+        ("Singapore", ["remote - singapore only", "singapore only", "within singapore", "based in singapore"]),
+        ("Bangladesh", ["bangladesh only", "within bangladesh"])
+    ]
+    restricted_countries: List[str] = []
+    evidence_notes: List[str] = []
+    for cname, patterns in country_restriction_patterns:
+        hit = next((p for p in patterns if p in combined), None)
+        if hit:
+            restricted_countries.append(cname)
+            evidence_notes.append(f"Restricted to {cname} ('{hit}')")
+
     # 3. Check for Regional Remote
-    restricted_regions = []
-    if "apac" in combined or "asia-pacific" in combined or "remote - asia" in combined:
+    restricted_regions: List[str] = []
+    if any(p in combined for p in ["apac", "asia-pacific", "remote - asia"]):
         restricted_regions.append("Asia-Pacific")
-    if "emea" in combined or "europe" in combined or "remote - europe" in combined:
+        evidence_notes.append("Regional scope: Asia-Pacific")
+    if any(p in combined for p in ["emea", "remote - europe", "europe only", "within europe", "eu only"]):
         restricted_regions.append("Europe")
-    if "americas" in combined or "latam" in combined:
+        evidence_notes.append("Regional scope: Europe")
+    if any(p in combined for p in ["americas", "latam", "north america only"]):
         restricted_regions.append("Americas")
-        
+        evidence_notes.append("Regional scope: Americas")
+
     # 4. Visa Sponsorship & International applicants
     visa_sponsorship = any(v in combined for v in [
-        "visa sponsorship", "visa sponsored", "sponsorship available", "relocation assistance", 
+        "visa sponsorship", "visa sponsored", "sponsorship available", "relocation assistance",
         "visa support", "willing to sponsor"
     ])
     work_auth_required = any(w in combined for w in [
         "must be authorized to work", "no sponsorship", "valid work authorization", "citizens only"
     ])
-    accepts_international = is_worldwide or visa_sponsorship or ("international applicants" in combined)
 
-    # 5. Workplace Type
-    if is_worldwide or restricted_countries or restricted_regions or "remote" in combined:
-        if "hybrid" in combined:
-            workplace_type = "Hybrid"
-            policy = "Country-Restricted" if restricted_countries else ("Regional" if restricted_regions else "Worldwide")
+    # 5. Workplace Type & Policy (never default ambiguous "remote" or "hybrid" to Worldwide)
+    is_hybrid = "hybrid" in combined
+    is_remote = is_worldwide or bool(restricted_countries) or bool(restricted_regions) or ("remote" in combined)
+
+    if is_hybrid:
+        workplace_type: WorkplaceType = "Hybrid"
+        if restricted_countries:
+            policy: RemotePolicy = "Country-Restricted"
+        elif restricted_regions:
+            policy = "Regional"
         else:
-            workplace_type = "Remote"
-            policy = "Worldwide" if is_worldwide else ("Country-Restricted" if restricted_countries else ("Regional" if restricted_regions else "Worldwide"))
-    elif "hybrid" in combined:
-        workplace_type = "Hybrid"
-        policy = "Country-Restricted"
+            policy = "Country-Restricted"
+            evidence_notes.append("Hybrid arrangement — requires local commuting presence")
+    elif is_remote:
+        workplace_type = "Remote"
+        if restricted_countries:
+            policy = "Country-Restricted"
+        elif is_worldwide:
+            policy = "Worldwide"
+            evidence_notes.append(f"Explicit worldwide remote phrasing ('{matched_worldwide}')")
+        elif restricted_regions:
+            policy = "Regional"
+        else:
+            policy = "Country-Restricted"
+            evidence_notes.append("Remote mentioned without explicit worldwide scope — check listing")
     else:
         workplace_type = "On-site"
         policy = "Not Remote"
+        if visa_sponsorship:
+            evidence_notes.append("On-site with visa sponsorship mentioned")
+        else:
+            evidence_notes.append("On-site position")
+
+    accepts_international = (policy == "Worldwide") or visa_sponsorship or ("international applicants" in combined)
 
     eligibility = RemoteEligibility(
         policy=policy,
         allowed_countries=restricted_countries,
         allowed_regions=restricted_regions,
-        timezone_requirements="Any" if is_worldwide else None,
+        timezone_requirements="Any" if policy == "Worldwide" else None,
         accepts_international=accepts_international,
         requires_work_authorization=work_auth_required,
         visa_sponsorship=visa_sponsorship,
-        relocation_assistance="relocation" in combined
+        relocation_assistance="relocation" in combined,
+        remote_evidence="; ".join(evidence_notes) if evidence_notes else None
     )
-    
+
     return workplace_type, eligibility
+
 
 def evaluate_candidate_eligibility(
     job_country: str,
@@ -355,10 +453,10 @@ def evaluate_candidate_eligibility(
     remote_eligibility: RemoteEligibility,
     candidate_origin_country: str = "Bangladesh"
 ) -> CandidateEligibility:
-    """Evaluate whether an applicant from candidate_origin_country can realistically apply."""
+    """Evaluate honestly whether an applicant from candidate_origin_country can apply."""
     origin = candidate_origin_country.strip().title()
     origin_region = COUNTRY_REGIONS.get(origin, "Asia-Pacific")
-    
+
     # On-site / Hybrid in same country
     if workplace_type in ["On-site", "Hybrid"] and job_country.lower() == origin.lower():
         return CandidateEligibility(
@@ -366,16 +464,8 @@ def evaluate_candidate_eligibility(
             status="eligible",
             reason=f"Local {workplace_type.lower()} position in {job_country}."
         )
-        
-    # Remote Worldwide
-    if workplace_type == "Remote" and (remote_eligibility.policy == "Worldwide" or remote_eligibility.accepts_international):
-        return CandidateEligibility(
-            is_eligible=True,
-            status="eligible",
-            reason=f"Worldwide remote opportunity. Applicants from {origin} are fully eligible."
-        )
-        
-    # Country-restricted remote
+
+    # Explicit Country-Restricted remote (checked BEFORE generic worldwide/international)
     if remote_eligibility.allowed_countries:
         allowed = [c.lower() for c in remote_eligibility.allowed_countries]
         if origin.lower() in allowed:
@@ -384,14 +474,21 @@ def evaluate_candidate_eligibility(
                 status="eligible",
                 reason=f"Remote position authorized for residents of {origin}."
             )
-        else:
-            country_str = ", ".join(remote_eligibility.allowed_countries)
-            return CandidateEligibility(
-                is_eligible=False,
-                status="ineligible",
-                reason=f"Position is restricted to applicants residing in {country_str}. Applicants from {origin} are not eligible."
-            )
-            
+        country_str = ", ".join(remote_eligibility.allowed_countries)
+        return CandidateEligibility(
+            is_eligible=False,
+            status="ineligible",
+            reason=f"Restricted to applicants residing in {country_str}. Applicants from {origin} are not eligible."
+        )
+
+    # Explicit Remote Worldwide
+    if workplace_type == "Remote" and (remote_eligibility.policy == "Worldwide" or remote_eligibility.accepts_international):
+        return CandidateEligibility(
+            is_eligible=True,
+            status="eligible",
+            reason=f"Worldwide remote opportunity. Applicants from {origin} are eligible."
+        )
+
     # Regional Remote
     if remote_eligibility.allowed_regions:
         if origin_region in remote_eligibility.allowed_regions:
@@ -400,14 +497,28 @@ def evaluate_candidate_eligibility(
                 status="eligible",
                 reason=f"Regional remote ({', '.join(remote_eligibility.allowed_regions)}) — covers {origin}."
             )
-        else:
-            region_str = ", ".join(remote_eligibility.allowed_regions)
+        region_str = ", ".join(remote_eligibility.allowed_regions)
+        return CandidateEligibility(
+            is_eligible=False,
+            status="ineligible",
+            reason=f"Restricted to {region_str} timezone/region. {origin} is outside this region."
+        )
+
+    # Remote with unverified / country-restricted scope
+    if workplace_type == "Remote":
+        if job_country.lower() == origin.lower():
             return CandidateEligibility(
-                is_eligible=False,
-                status="ineligible",
-                reason=f"Restricted to {region_str} timezone/region. {origin} is outside this region."
+                is_eligible=True,
+                status="eligible",
+                reason=f"Remote role in {origin}."
             )
-            
+        scope_note = f" (listed in {job_country})" if job_country and job_country != "Worldwide" else ""
+        return CandidateEligibility(
+            is_eligible=False,
+            status="conditional",
+            reason=f"Remote policy not explicitly stated as worldwide{scope_note} — check listing for residency requirements."
+        )
+
     # On-site abroad with Visa Sponsorship
     if job_country.lower() != origin.lower() and remote_eligibility.visa_sponsorship:
         return CandidateEligibility(
@@ -415,9 +526,9 @@ def evaluate_candidate_eligibility(
             status="eligible",
             reason=f"International position in {job_country} with Visa Sponsorship available."
         )
-        
-    # On-site abroad without sponsorship
-    if job_country.lower() != origin.lower() and workplace_type in ["On-site", "Hybrid"]:
+
+    # On-site / Hybrid abroad without sponsorship
+    if job_country.lower() != origin.lower():
         return CandidateEligibility(
             is_eligible=False,
             status="conditional",

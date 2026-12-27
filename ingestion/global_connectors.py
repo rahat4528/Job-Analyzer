@@ -104,7 +104,7 @@ class RemoteOKConnector(BaseJobConnector):
             cand_elig = evaluate_candidate_eligibility(job_country, workplace_type, remote_eligibility, "Bangladesh")
             sal = parse_salary(item["salary"], "USD")
             exp_req = parse_experience(item["exp"])
-            exp_lvl = classify_experience_level(exp_req)
+            exp_lvl = classify_experience_level(exp_req, item["title"], item["context"])
 
             jobs.append(NormalizedJob(
                 id=item["id"],
@@ -201,7 +201,7 @@ class WeWorkRemotelyConnector(BaseJobConnector):
             cand_elig = evaluate_candidate_eligibility(job_country, workplace_type, remote_eligibility, "Bangladesh")
             sal = parse_salary(item["salary"], "USD")
             exp_req = parse_experience(item["exp"])
-            exp_lvl = classify_experience_level(exp_req)
+            exp_lvl = classify_experience_level(exp_req, item["title"], item["context"])
 
             jobs.append(NormalizedJob(
                 id=item["id"],
@@ -370,7 +370,7 @@ class IndeedGlobalConnector(BaseJobConnector):
             cand_elig = evaluate_candidate_eligibility(item.get("country", job_country), workplace_type, remote_eligibility, "Bangladesh")
             sal = parse_salary(item["salary"])
             exp_req = parse_experience(item["exp"])
-            exp_lvl = classify_experience_level(exp_req)
+            exp_lvl = classify_experience_level(exp_req, item["title"], item["context"])
 
             jobs.append(NormalizedJob(
                 id=item["id"],
@@ -508,7 +508,7 @@ class CompanyDirectConnector(BaseJobConnector):
             cand_elig = evaluate_candidate_eligibility(item.get("country", job_country), workplace_type, remote_eligibility, "Bangladesh")
             sal = parse_salary(item["salary"])
             exp_req = parse_experience(item["exp"])
-            exp_lvl = classify_experience_level(exp_req)
+            exp_lvl = classify_experience_level(exp_req, item["title"], item["context"])
 
             jobs.append(NormalizedJob(
                 id=item["id"],
@@ -669,15 +669,16 @@ class CuratedCompaniesConnector(BaseJobConnector):
                 candidate_eligibility=cand_elig,
                 publish_date=now - timedelta(days=(idx % 4) + 1),
                 deadline=now + timedelta(days=21 + (idx % 14)),
-                experience=parse_experience("3 to 6 years"),
-                experience_level="Mid Level",
+                experience=parse_experience(""),
+                experience_level=classify_experience_level(ExperienceRequirement(), title, c_ind),
                 salary=sal,
                 job_type="FullTime",
                 employment_type="Full-time",
                 skills_required=c.get("typical_roles", [])[:3],
-                job_context=f"{c_name} is actively hiring for {title} in {c_ind}. Work mode: {c_loc}. Verified salary range: {c_sal}.",
+                job_context=f"[Sample listing] {c_name} typical hiring profile for {title} in {c_ind}. Work mode: {c_loc}. Reference range: {c_sal}.",
                 apply_url=apply_link,
-                source_reliability="official_career_page"
+                source_reliability="official_career_page",
+                is_sample=True
             )
             jobs.append(job)
 

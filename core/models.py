@@ -6,7 +6,7 @@ JobSource = str
 CompanyTier = Literal["MNC", "Conglomerate", "Financial Institution", "Corporate", "SME", "Startup", "Confidential"]
 WorkplaceType = Literal["Remote", "Hybrid", "On-site"]
 RemotePolicy = Literal["Worldwide", "Regional", "Country-Restricted", "Not Remote"]
-ExperienceLevel = Literal["Internship", "Entry Level", "Junior", "Mid Level", "Senior", "Lead / Principal", "Executive"]
+ExperienceLevel = Literal["Internship", "Entry Level", "Junior", "Mid Level", "Senior", "Lead / Principal", "Executive", "Unknown"]
 EmploymentType = Literal["Full-time", "Part-time", "Contract", "Freelance", "Internship"]
 SourceReliability = Literal["official_career_page", "verified_partner", "major_board", "third_party", "agency"]
 
@@ -19,6 +19,7 @@ class RemoteEligibility(BaseModel):
     requires_work_authorization: bool = False
     visa_sponsorship: bool = False
     relocation_assistance: bool = False
+    remote_evidence: Optional[str] = None
 
 class CandidateEligibility(BaseModel):
     is_eligible: bool = True
@@ -73,7 +74,7 @@ class NormalizedJob(BaseModel):
     updated_at: Optional[datetime] = None
     collected_at: Optional[datetime] = None
     experience: ExperienceRequirement = Field(default_factory=ExperienceRequirement)
-    experience_level: ExperienceLevel = "Mid Level"
+    experience_level: ExperienceLevel = "Unknown"
     salary: SalaryInfo = Field(default_factory=SalaryInfo)
     job_type: str = "FullTime"
     employment_type: EmploymentType = "Full-time"
@@ -84,6 +85,9 @@ class NormalizedJob(BaseModel):
     source_reliability: SourceReliability = "major_board"
     canonical_id: Optional[str] = None
     alternate_sources: List[str] = Field(default_factory=list)
+    is_sample: bool = False
+    is_user_submitted: bool = False
+    owner_id: Optional[str] = None
 
     @property
     def posted_at(self) -> Optional[datetime]:
@@ -132,7 +136,9 @@ class NormalizedJob(BaseModel):
             "source": self.source,
             "source_job_id": self.source_job_id or self.id,
             "source_type": self.source_type,
-            "collected_at": self.collected_at.isoformat() if self.collected_at else None
+            "collected_at": self.collected_at.isoformat() if self.collected_at else None,
+            "is_sample": self.is_sample,
+            "is_user_submitted": self.is_user_submitted
         }
 
 class UserProfile(BaseModel):

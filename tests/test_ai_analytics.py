@@ -7,7 +7,9 @@ client = TestClient(app)
 def test_healthz_endpoint():
     response = client.get("/healthz")
     assert response.status_code == 200
-    assert response.json() == {"status": "healthy"}
+    data = response.json()
+    assert data["status"] == "healthy"
+    assert data["db_ok"] is True
 
 def test_ai_market_analytics_endpoint():
     response = client.get("/api/analytics/ai-market")

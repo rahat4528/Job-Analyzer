@@ -2387,6 +2387,39 @@ body {
   color: #a5b4fc;
 }
 
+@media (max-width: 768px) {
+  .app-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .jobs-table thead {
+    display: none;
+  }
+  .jobs-table,
+  .jobs-table tbody,
+  .jobs-table tr,
+  .jobs-table td {
+    display: block;
+    width: 100%;
+  }
+  .jobs-table tr {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 12px;
+    margin-bottom: 12px;
+  }
+  .jobs-table td {
+    border: none;
+    padding: 4px 0;
+  }
+  .pagination-bar {
+    flex-direction: column;
+    align-items: flex-start !important;
+  }
+}
+
 
   </style>
   <script>
@@ -2718,6 +2751,7 @@ body {
                 </tbody>
               </table>
             </div>
+            <div id="jobs-pagination-bar" class="pagination-bar" style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px; gap: 12px;"></div>
           </main>
         </div><!-- /.main-content-column -->
       </div><!-- /.control-grid -->
@@ -2899,13 +2933,13 @@ body {
         <div class="ai-hero-inner">
           <div class="ai-hero-text">
             <div class="ai-badge-row">
-              <span class="badge badge-primary">PORTFOLIO CAPSTONE</span>
-              <span class="badge badge-accent">REAL DATASET: 34,979 POSTINGS</span>
-              <span class="badge badge-success">71,913 SALARY BENCHMARKS</span>
+              <span class="badge badge-primary">EMPIRICAL SNAPSHOT</span>
+              <span class="badge badge-accent">34,979 POSTINGS (JAN–DEC 2023)</span>
+              <span class="badge badge-success">71,913 SALARIES (2020–JAN 2025)</span>
             </div>
             <h2 class="ai-main-title">AI Job Market Analytics</h2>
             <p class="ai-main-desc">
-              Empirical investigation into Artificial Intelligence, Data Science, and Machine Learning hiring trends, required skill stacks, compensation benchmarks, and remote flexibility based on real-world market datasets (2020–2025).
+              Empirical investigation into Artificial Intelligence, Data Science, and Machine Learning hiring trends, required skill stacks, compensation benchmarks, and remote flexibility based on historical datasets (Postings: 2023 · Salary Benchmarks: 2020–Jan 2025).
             </p>
           </div>
           <!-- Download & Deliverables Hub -->
@@ -2916,9 +2950,9 @@ body {
                 <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
                 Jupyter Notebook (.ipynb)
               </a>
-              <a href="/api/analytics/download/powerbi" class="btn btn-secondary btn-sm" download="dashboard.pbix" title="Download Power BI Dashboard Template">
+              <a href="/api/analytics/download/dax" class="btn btn-secondary btn-sm" download="DAX_Measures.dax" title="Download 18 Power BI DAX Measures + Schema Guide">
                 <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
-                Power BI Model (.pbix)
+                DAX Measures (.dax)
               </a>
               <a href="/api/analytics/download/sql" class="btn btn-secondary btn-sm" download="job_market_queries.sql" title="Download Production SQL Queries">
                 <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"></path></svg>

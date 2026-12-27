@@ -56,22 +56,32 @@ class JobIngestionPipeline:
         return None
 
     def _fetch_single_source(self, src: SourceMetadata, limit_per_source: int = 50) -> Any:
-        """Worker task executing fetch for a single registered source."""
+        """Worker task executing fetch for a single registered source with transient backoff."""
         connector = self._get_connector_for_source(src)
         if not connector:
-            # Source not directly fetchable via automated public API (e.g. manual/workday/bdjobs)
             return src.id, [], "UNAVAILABLE", 0, 404, "No public API adapter available"
 
-        start_time = time.time()
-        try:
-            jobs = connector.fetch_jobs(limit=limit_per_source)
-            duration = time.time() - start_time
-            if jobs:
-                return src.id, jobs, "ACTIVE", len(jobs), 200, None
-            else:
+        max_attempts = 2
+        last_err = None
+        for attempt in range(1, max_attempts + 1):
+            start_time = time.time()
+            try:
+                jobs = connector.fetch_jobs(limit=limit_per_source)
+                duration = round(time.time() - start_time, 2)
+                if jobs:
+                    logger.info(f"[Ingest] source={src.id} count={len(jobs)} status=ACTIVE duration={duration}s")
+                    return src.id, jobs, "ACTIVE", len(jobs), 200, None
+                logger.info(f"[Ingest] source={src.id} count=0 status=UNAVAILABLE duration={duration}s")
                 return src.id, [], "UNAVAILABLE", 0, 204, "Endpoint returned 0 postings"
-        except Exception as e:
-            return src.id, [], "ERROR", 0, 500, str(e)
+            except Exception as e:
+                last_err = str(e)
+                is_transient = any(tok in last_err.lower() for tok in ["timeout", "timed out", "temporarily", "429", "502", "503", "504", "connection reset"])
+                if is_transient and attempt < max_attempts:
+                    time.sleep(0.5 * attempt)
+                    continue
+                logger.warning(f"[Ingest] source={src.id} count=0 status=ERROR error={last_err}")
+                return src.id, [], "ERROR", 0, 500, last_err
+        return src.id, [], "ERROR", 0, 500, last_err
 
     def run_pipeline(
         self,
@@ -83,6 +93,8 @@ class JobIngestionPipeline:
         Executes concurrent discovery pipeline across registered sources.
         Validates, deduplicates, and stores real live postings.
         """
+        limit_per_source = max(1, min(int(limit_per_source or 60), 100))
+        max_workers = max(1, min(int(max_workers or 8), 12))
         all_sources = source_registry.get_all_sources()
         if target_source_ids:
             sources_to_run = [s for s in all_sources if s.id in target_source_ids and s.enabled]

@@ -217,16 +217,22 @@ def fetch_sample_partner_jobs(category_id: int, category_name: str) -> List[Norm
     """
     Simulated public feed connectors for portals like Skill.jobs and Chakri.com
     providing cross-platform aggregation demonstration for a given category.
+    All returned listings are flagged with is_sample=True.
     """
     registry = get_partner_job_registry()
-    return registry.get(category_id, [])
+    jobs = registry.get(category_id, [])
+    for j in jobs:
+        j.is_sample = True
+    return jobs
 
 def fetch_all_partner_jobs() -> List[NormalizedJob]:
     """
-    Retrieve all partner portal openings across all categories.
+    Retrieve all sample partner portal openings across all categories (is_sample=True).
     """
     registry = get_partner_job_registry()
     all_jobs = []
     for cat_jobs in registry.values():
-        all_jobs.extend(cat_jobs)
+        for j in cat_jobs:
+            j.is_sample = True
+            all_jobs.append(j)
     return all_jobs

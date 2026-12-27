@@ -1,6 +1,8 @@
 import pytest
 from ingestion.bdjobs_client import BDJobsClient
 
+pytestmark = pytest.mark.live
+
 def test_bdjobs_live_it_category():
     client = BDJobsClient()
     jobs = client.fetch_jobs_by_category(category_id=8, page=1, rpp=10)

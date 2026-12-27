@@ -108,27 +108,26 @@ def test_category_and_salary_filtering_alone():
         assert bdt_high >= 600000
 
 def test_global_scope_combines_all_connected_sources():
-    # When no category is selected, search should evaluate across all connected sources
+    # When no category is selected, search should evaluate across all connected live sources
     response = client.get("/api/global/search")
     assert response.status_code == 200
     data = response.json()
-    assert data["total"] >= 400
+    assert data["total"] >= 10
+    assert data["total_matches"] >= data["total"]
     sources = data.get("sources_evaluated", {})
-    assert len(sources) >= 5
+    assert len(sources) >= 4
     assert "BDJobs" in sources
-    assert "CompanyCareerPage" in sources
     assert "source_health" in data
     assert isinstance(data.get("unavailable_sources"), list)
 
 def test_category_filters_aggregate_across_sources():
-    # Category 8 (IT) should pull from BDJobs, CompanyCareerPage, Remote OK, etc.
+    # Category 8 (IT) should pull from BDJobs, Remote OK, We Work Remotely, Greenhouse, etc.
     response = client.get("/api/global/search?category_id=8")
     assert response.status_code == 200
     data = response.json()
-    assert data["total"] > 50
+    assert data["total"] >= 10
     sources = data.get("sources_evaluated", {})
     assert "BDJobs" in sources
-    assert "CompanyCareerPage" in sources
     assert len(sources) >= 3
 
 

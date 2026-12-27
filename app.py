@@ -1,20 +1,30 @@
 import os
+import re
 import json
+import logging
+import threading
+import time
+from collections import defaultdict
+from contextlib import asynccontextmanager
 from typing import List, Optional, Dict, Any
-from fastapi import FastAPI, Query, HTTPException
+from fastapi import FastAPI, Query, HTTPException, Request, Header
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from core.models import UserProfile, ScoringWeights, ScoredJob, NormalizedJob
 from core.db import (
-    init_db, upsert_jobs, set_job_status, get_tracked_jobs, get_market_analytics,
-    search_global_jobs, search_global_jobs_with_diagnostics, get_country_explorer_stats, get_connection, row_to_normalized_job,
-    get_job_by_id
+    init_db, upsert_jobs, set_job_status, get_tracked_jobs, delete_tracked_job,
+    get_tracker_history, get_market_analytics, search_global_jobs,
+    search_global_jobs_with_diagnostics, get_country_explorer_stats,
+    get_connection, row_to_normalized_job, get_job_by_id,
+    list_alert_subscriptions, create_alert_subscription, update_alert_subscription,
+    delete_alert_subscription, list_alert_matches, backfill_experience_levels,
+    expire_stale_jobs, VALID_TRACKER_STAGES
 )
 from core.source_registry import source_registry
 from ingestion.pipeline import ingestion_pipeline
-from core.normalizer import EXCHANGE_RATES_TO_USD, evaluate_candidate_eligibility
+from core.normalizer import EXCHANGE_RATES_TO_USD, EXCHANGE_RATE_METADATA, evaluate_candidate_eligibility
 from core.timezone_engine import feasibility_engine, FlexibilityTier
 from core.apply_resolver import apply_resolver, ApplicationResolution
 from ingestion.bdjobs_client import BDJobsClient
@@ -27,14 +37,88 @@ from scoring.scorer import JobScorer
 
 from fastapi.middleware.cors import CORSMiddleware
 
-app = FastAPI(title="AI Job Market Analytics & Global Career Intelligence", version="4.0.0")
+logger = logging.getLogger(__name__)
+
+def _get_allowed_origins() -> List[str]:
+    env_val = os.environ.get("JOB_ANALYZER_CORS_ORIGINS", "")
+    if env_val.strip():
+        return [o.strip() for o in env_val.split(",") if o.strip()]
+    return [
+        "https://job-analyzer-pi.vercel.app",
+        "https://job-analyzer-s3wi.onrender.com",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
+
+# Simple in-memory sliding-window rate limiter for write/ingest endpoints
+_RATE_BUCKETS: Dict[str, List[float]] = defaultdict(list)
+_RATE_LOCK = threading.Lock()
+
+def _check_rate_limit(request: Request, bucket: str, max_requests: int = 30, window_seconds: int = 60):
+    if os.environ.get("JOB_ANALYZER_TESTING") == "1" and os.environ.get("JOB_ANALYZER_ENFORCE_RATELIMIT") != "1":
+        return
+    client_ip = request.client.host if request.client else "unknown"
+    key = f"{bucket}:{client_ip}"
+    now = time.time()
+    with _RATE_LOCK:
+        hits = [t for t in _RATE_BUCKETS[key] if now - t < window_seconds]
+        if len(hits) >= max_requests:
+            raise HTTPException(status_code=429, detail="Too many requests. Please slow down.")
+        hits.append(now)
+        _RATE_BUCKETS[key] = hits
+
+def _resolve_owner_id(request: Request) -> str:
+    raw = request.headers.get("X-User-Id") or request.cookies.get("ja_uid") or "default"
+    cleaned = re.sub(r"[^a-zA-Z0-9_\-]", "", raw)[:64]
+    return cleaned or "default"
+
+def _require_admin_key(x_admin_key: Optional[str]):
+    expected = os.environ.get("JOB_ANALYZER_ADMIN_KEY", "").strip()
+    if not expected:
+        raise HTTPException(status_code=403, detail="Admin ingestion endpoint is locked (JOB_ANALYZER_ADMIN_KEY not configured).")
+    if not x_admin_key or x_admin_key.strip() != expected:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-Admin-Key.")
+
+def _background_boot_seed():
+    try:
+        conn = get_connection()
+        db_count = conn.cursor().execute("SELECT count(*) FROM jobs WHERE COALESCE(is_sample, 0) = 0").fetchone()[0]
+        conn.close()
+        if db_count < 200:
+            logger.info("[BootSeed] Starting background live job ingestion...")
+            summary = ingestion_pipeline.run_pipeline(limit_per_source=25, max_workers=6)
+            expire_stale_jobs()
+            backfill_experience_levels()
+            logger.info(f"[BootSeed] Background ingestion complete: {summary}")
+    except Exception as e:
+        logger.warning(f"[BootSeed] Background seed error: {e}")
+
+@asynccontextmanager
+async def lifespan(app_instance: FastAPI):
+    init_db()
+    try:
+        backfill_experience_levels()
+    except Exception as e:
+        logger.warning(f"[Startup] Experience backfill skipped: {e}")
+    if os.environ.get("JOB_ANALYZER_TESTING") != "1" and os.environ.get("JOB_ANALYZER_DISABLE_BOOT_INGEST") != "1":
+        t = threading.Thread(target=_background_boot_seed, daemon=True)
+        t.start()
+    yield
+
+app = FastAPI(
+    title="AI Job Market Analytics & Global Career Intelligence",
+    version="4.0.0",
+    lifespan=lifespan
+)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_get_allowed_origins(),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-User-Id", "X-Admin-Key"],
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -50,60 +134,47 @@ SQL_DIR = os.path.join(BASE_DIR, "sql")
 POWERBI_DIR = os.path.join(BASE_DIR, "powerbi")
 INSIGHTS_PATH = os.path.join(REPORTS_DIR, "market_insights.json")
 
-# Initialize database, client & scorer
+# Initialize database schema, client & scorer (no blocking network calls at import time)
 init_db()
 bdjobs_client = BDJobsClient(TAXONOMY_PATH)
 scorer = JobScorer()
 
-# Pre-populate global catalog, curated companies, and live pipeline on boot
-try:
-    initial_jobs = global_aggregator.fetch_all(limit_per_source=50)
-    curated_jobs = CuratedCompaniesConnector().fetch_jobs(limit=200)
-    partner_jobs = fetch_all_partner_jobs()
-    all_initial = (initial_jobs or []) + (curated_jobs or []) + (partner_jobs or [])
-    if all_initial:
-        upsert_jobs(all_initial)
-    conn = get_connection()
-    db_count = conn.cursor().execute("SELECT count(*) FROM jobs").fetchone()[0]
-    conn.close()
-    if db_count < 200:
-        ingestion_pipeline.run_pipeline(limit_per_source=25, max_workers=6)
-except Exception as e:
-    pass
-
 class LinkedInIngestRequest(BaseModel):
-    text: str
+    text: str = Field(..., min_length=20, max_length=20000)
     target_category_id: int = 8
     user_skills: List[str] = []
-    user_experience: float = 3.0
+    user_experience: float = Field(3.0, ge=0.0, le=60.0)
 
 class FacebookIngestRequest(BaseModel):
-    text: str
+    text: str = Field(..., min_length=15, max_length=20000)
     target_category_id: int = 8
     user_skills: List[str] = []
-    user_experience: float = 3.0
-
+    user_experience: float = Field(3.0, ge=0.0, le=60.0)
 
 class TrackJobRequest(BaseModel):
-    job_id: str
+    job_id: str = Field(..., min_length=1, max_length=128)
     status: str = "Saved" # Saved, Planning to Apply, Applied, Interview, Technical Test, Offer, Rejected, Withdrawn
-    notes: str = ""
-    score: float = 0.0
+    notes: str = Field("", max_length=4000)
+    score: float = Field(0.0, ge=0.0, le=1.0)
     application_date: Optional[str] = None
     interview_date: Optional[str] = None
-    recruiter_info: str = ""
+    recruiter_info: str = Field("", max_length=500)
     followup_date: Optional[str] = None
 
 class CreateAlertRequest(BaseModel):
-    title: str
-    query: str = ""
-    country: str = "Worldwide"
+    title: str = Field(..., min_length=1, max_length=200)
+    query: str = Field("", max_length=200)
+    country: str = Field("Worldwide", max_length=100)
     remote_only: bool = True
     international_only: bool = False
     experience_level: str = "Any"
 
+class UpdateAlertRequest(BaseModel):
+    title: Optional[str] = Field(None, min_length=1, max_length=200)
+    is_active: Optional[bool] = None
+
 class ResolveApplyRequest(BaseModel):
-    job_id: str
+    job_id: str = ""
     apply_url: Optional[str] = None
     title: Optional[str] = ""
     company: Optional[str] = ""
@@ -118,8 +189,8 @@ class TimezoneFeasibilityRequest(BaseModel):
     flexibility_tier: str = "MODERATE_EVENING" # STRICT_DAYLIGHT, MODERATE_EVENING, NIGHT_OWL
     employer_timezone: str = "America/New_York"
     employer_core_window: List[str] = ["09:00", "17:00"]
-    required_overlap_hours: float = 4.0
-    job_description_text: Optional[str] = None
+    required_overlap_hours: float = Field(4.0, ge=0.0, le=12.0)
+    job_description_text: Optional[str] = Field(None, max_length=10000)
 
 # ==================== TIME-ZONE FEASIBILITY ENDPOINTS ====================
 
@@ -127,34 +198,53 @@ class TimezoneFeasibilityRequest(BaseModel):
 def evaluate_timezone_feasibility(payload: TimezoneFeasibilityRequest):
     """
     Evaluates circadian feasibility, time-zone offset math, and overlap windows.
-    Adheres strictly to the requested JSON schema.
+    Validates timezones, HH:MM windows, overlap range, and flexibility tier.
     """
     try:
         flex_tier = FlexibilityTier(payload.flexibility_tier)
     except Exception:
-        flex_tier = FlexibilityTier.MODERATE_EVENING
+        valid_tiers = [t.value for t in FlexibilityTier]
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid flexibility_tier '{payload.flexibility_tier}'. Must be one of: {', '.join(valid_tiers)}"
+        )
 
-    cand_win = (payload.preferred_working_window[0], payload.preferred_working_window[1]) if len(payload.preferred_working_window) >= 2 else ("09:00", "18:00")
-    emp_win = (payload.employer_core_window[0], payload.employer_core_window[1]) if len(payload.employer_core_window) >= 2 else ("09:00", "17:00")
+    if len(payload.preferred_working_window) < 2 or len(payload.employer_core_window) < 2:
+        raise HTTPException(status_code=422, detail="Working windows must include [start, end] in HH:MM format.")
 
-    return feasibility_engine.evaluate(
-        candidate_timezone=payload.candidate_timezone,
-        candidate_preferred_window=cand_win,
-        flexibility_tier=flex_tier,
-        employer_timezone=payload.employer_timezone,
-        employer_core_window=emp_win,
-        required_overlap_hours=payload.required_overlap_hours,
-        job_description_text=payload.job_description_text
-    )
+    cand_win = (payload.preferred_working_window[0], payload.preferred_working_window[1])
+    emp_win = (payload.employer_core_window[0], payload.employer_core_window[1])
+
+    try:
+        return feasibility_engine.evaluate(
+            candidate_timezone=payload.candidate_timezone,
+            candidate_preferred_window=cand_win,
+            flexibility_tier=flex_tier,
+            employer_timezone=payload.employer_timezone,
+            employer_core_window=emp_win,
+            required_overlap_hours=payload.required_overlap_hours,
+            job_description_text=payload.job_description_text
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
 @app.get("/api/feasibility/job/{job_id}")
 def evaluate_job_timezone_feasibility(
     job_id: str,
     candidate_timezone: str = Query("Asia/Dhaka"),
     flexibility_tier: str = Query("MODERATE_EVENING"),
-    required_overlap: float = Query(4.0)
+    required_overlap: float = Query(4.0, ge=0.0, le=12.0)
 ):
     """Evaluate time-zone feasibility for a specific job in the catalog against candidate timezone."""
+    try:
+        flex_enum = FlexibilityTier(flexibility_tier)
+    except Exception:
+        valid_tiers = [t.value for t in FlexibilityTier]
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid flexibility_tier '{flexibility_tier}'. Must be one of: {', '.join(valid_tiers)}"
+        )
+
     init_db()
     conn = get_connection()
     row = conn.cursor().execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -164,7 +254,7 @@ def evaluate_job_timezone_feasibility(
         raise HTTPException(status_code=404, detail="Job not found")
 
     job = row_to_normalized_job(row, "Bangladesh")
-    
+
     country_to_tz = {
         "United States": "America/New_York",
         "Germany": "Europe/Berlin",
@@ -179,23 +269,20 @@ def evaluate_job_timezone_feasibility(
     }
     emp_tz = country_to_tz.get(job.country, "America/New_York")
     if job.workplace_type == "Remote" and job.country == "Bangladesh":
-        # Check if job context mentions US/UK hours
         ctx_lower = f"{job.title} {job.job_context}".lower()
         if "us" in ctx_lower or "night shift" in ctx_lower or "est" in ctx_lower or "edt" in ctx_lower:
             emp_tz = "America/New_York"
-    
-    try:
-        flex_enum = FlexibilityTier(flexibility_tier)
-    except Exception:
-        flex_enum = FlexibilityTier.MODERATE_EVENING
 
-    return feasibility_engine.evaluate(
-        candidate_timezone=candidate_timezone,
-        flexibility_tier=flex_enum,
-        employer_timezone=emp_tz,
-        required_overlap_hours=required_overlap,
-        job_description_text=f"{job.title} {job.job_context}"
-    )
+    try:
+        return feasibility_engine.evaluate(
+            candidate_timezone=candidate_timezone,
+            flexibility_tier=flex_enum,
+            employer_timezone=emp_tz,
+            required_overlap_hours=required_overlap,
+            job_description_text=f"{job.title} {job.job_context}"
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
 
 # ==================== GLOBAL DISCOVERY ENDPOINTS ====================
 
@@ -204,57 +291,66 @@ def get_sources_health():
     """
     Developer & Admin Source Health Diagnostic Dashboard.
     Reports real health status, jobs retrieved, deduplicated, and error messages
-    across all 70 registered sources grouped into the 7 official UI categories.
+    across all registered sources grouped into the 7 official UI categories.
     """
     return source_registry.get_health_summary()
 
 @app.post("/api/ingest/run")
 def run_ingestion_job(
-    limit: int = Query(60, description="Limit per source"),
-    workers: int = Query(8, description="Worker threads")
+    request: Request,
+    limit: int = Query(60, ge=1, le=100, description="Limit per source (1-100)"),
+    workers: int = Query(8, ge=1, le=12, description="Worker threads (1-12)"),
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key")
 ):
     """
-    Triggers concurrent live ingestion pipeline across registered sources.
-    Validates, deduplicates, and saves genuine job openings to SQLite.
+    Admin-authenticated trigger for concurrent live ingestion pipeline across registered sources.
     """
+    _require_admin_key(x_admin_key)
+    _check_rate_limit(request, "ingest_run", max_requests=10, window_seconds=60)
     summary = ingestion_pipeline.run_pipeline(limit_per_source=limit, max_workers=workers)
     return {"status": "success", "summary": summary}
 
 @app.get("/api/global/search")
 @app.get("/api/jobs/global")
 def search_jobs(
-    q: Optional[str] = Query(None, description="Keywords: title, skills, or company"),
+    request: Request,
+    q: Optional[str] = Query(None, max_length=200, description="Keywords: title, skills, or company"),
     category_id: Optional[int] = Query(None, description="BDJobs Category ID"),
-    country: Optional[str] = Query(None, description="Target country e.g. Bangladesh, Germany, United States, India"),
+    country: Optional[str] = Query(None, max_length=100, description="Target country e.g. Bangladesh, Germany, United States, India"),
     workplace_type: Optional[str] = Query(None, description="Remote, Hybrid, On-site"),
     remote_policy: Optional[str] = Query(None, description="Worldwide, Regional, Country-Restricted"),
-    experience_level: Optional[str] = Query(None, description="Internship, Entry Level, Junior, Mid Level, Senior, Lead"),
+    experience_level: Optional[str] = Query(None, description="Internship, Entry Level, Junior, Mid Level, Senior, Lead / Principal"),
+    employment_type: Optional[str] = Query(None, description="Full-time, Part-time, Contract, Freelance, Internship"),
     visa_sponsorship: Optional[bool] = Query(None, description="True if visa sponsorship required"),
-    candidate_origin: str = Query("Bangladesh", description="Applicant home country"),
-    skills: Optional[str] = Query(None, description="Comma-separated skills"),
-    experience: float = Query(3.0, description="Applicant experience years"),
-    freshness_days: Optional[int] = Query(None, description="Freshness filter in days (1, 3, 7, 14, 30)"),
+    candidate_origin: str = Query("Bangladesh", max_length=100, description="Applicant home country"),
+    skills: Optional[str] = Query(None, max_length=400, description="Comma-separated skills"),
+    experience: float = Query(3.0, ge=0.0, le=60.0, description="Applicant experience years"),
+    freshness_days: Optional[int] = Query(None, ge=1, le=365, description="Freshness filter in days (1, 3, 7, 14, 30)"),
     refresh_live: bool = Query(False, description="Force refresh from live sources"),
     sort_by: str = Query("recent", description="Sort by: recent, salary_desc, salary_asc, deadline"),
-    source: Optional[str] = Query(None, description="Source board e.g. Remote OK, Indeed, BDJobs"),
-    min_salary: Optional[float] = Query(None, description="Minimum salary threshold"),
-    max_salary: Optional[float] = Query(None, description="Maximum salary threshold"),
+    source: Optional[str] = Query(None, max_length=100, description="Source board e.g. Remote OK, Indeed, BDJobs"),
+    min_salary: Optional[float] = Query(None, ge=0, description="Minimum salary threshold"),
+    max_salary: Optional[float] = Query(None, ge=0, description="Maximum salary threshold"),
     salary_currency: str = Query("BDT", description="Salary currency (BDT or USD)"),
     salary_period: str = Query("Monthly", description="Salary period (Monthly or Annual)"),
-    limit: int = Query(1500, description="Results limit")
+    demo: bool = Query(False, description="Include sample/demo listings (tagged is_sample=true)"),
+    limit: int = Query(50, ge=1, le=200, description="Results per page (1-200)"),
+    offset: int = Query(0, ge=0, le=10000, description="Pagination offset")
 ):
     """
     Comprehensive global multi-criteria search.
-    Intelligently scores and evaluates candidate eligibility across all connected sources.
-    Returns full diagnostic funnel metrics (Section 18) when evaluated.
+    Intelligently scores and evaluates candidate eligibility across live indexed sources.
+    Excludes synthesized sample listings unless ?demo=true is explicitly passed.
     """
     cat_id = category_id if isinstance(category_id, int) else None
-    limit_val = limit if isinstance(limit, int) else 1500
+    limit_val = max(1, min(limit if isinstance(limit, int) else 50, 200))
+    offset_val = max(0, offset if isinstance(offset, int) else 0)
     q_val = q if isinstance(q, str) else None
     country_val = country if isinstance(country, str) else None
     workplace_val = workplace_type if isinstance(workplace_type, str) else None
     remote_policy_val = remote_policy if isinstance(remote_policy, str) else None
     exp_lvl_val = experience_level if isinstance(experience_level, str) else None
+    emp_type_val = employment_type if isinstance(employment_type, str) else None
     visa_val = visa_sponsorship if isinstance(visa_sponsorship, bool) else None
     cand_origin_val = candidate_origin if isinstance(candidate_origin, str) else "Bangladesh"
     sort_by_val = sort_by if isinstance(sort_by, str) else "recent"
@@ -264,20 +360,31 @@ def search_jobs(
     sal_curr_val = salary_currency if isinstance(salary_currency, str) else "BDT"
     sal_per_val = salary_period if isinstance(salary_period, str) else "Monthly"
     exp_years_val = experience if isinstance(experience, (int, float)) else 3.0
+    include_sample = bool(demo) or os.environ.get("ENABLE_DEMO_DATA") == "1"
+    owner_id = _resolve_owner_id(request)
+
+    live_refresh_status = "not_needed"
 
     # Ensure category jobs are populated in DB before querying
     if cat_id:
+        if cat_id not in bdjobs_client.category_map:
+            raise HTTPException(status_code=404, detail=f"Unknown category_id: {cat_id}")
         init_db()
         conn = get_connection()
-        cat_count = conn.cursor().execute("SELECT count(*) FROM jobs WHERE category_id = ?", (cat_id,)).fetchone()[0]
+        cat_count = conn.cursor().execute(
+            "SELECT count(*) FROM jobs WHERE category_id = ? AND COALESCE(is_sample, 0) = 0",
+            (cat_id,)
+        ).fetchone()[0]
         conn.close()
         if cat_count < 5 or refresh_live:
             try:
                 live_cat_jobs = bdjobs_client.fetch_jobs_by_category(cat_id, page=1, rpp=50)
                 if live_cat_jobs:
                     upsert_jobs(live_cat_jobs)
+                    live_refresh_status = "ok"
             except Exception as e:
-                print(f"[SearchAPI] Error fetching live category: {e}")
+                logger.warning(f"[SearchAPI] Error fetching live category {cat_id}: {e}")
+                live_refresh_status = "failed"
 
     results, diagnostics = search_global_jobs_with_diagnostics(
         q=q_val,
@@ -286,6 +393,7 @@ def search_jobs(
         workplace_type=workplace_val,
         remote_policy=remote_policy_val,
         experience_level=exp_lvl_val,
+        employment_type=emp_type_val,
         visa_sponsorship=visa_val,
         candidate_origin=cand_origin_val,
         sort_by=sort_by_val,
@@ -295,13 +403,21 @@ def search_jobs(
         max_salary=max_sal_val,
         salary_currency=sal_curr_val,
         salary_period=sal_per_val,
-        limit=limit_val
+        limit=limit_val,
+        offset=offset_val,
+        include_sample=include_sample,
+        owner_id=owner_id
     )
 
     # If general query has insufficient results, fetch live from aggregator
-    if q and len(results) < 5:
+    if q_val and len(results) < 5 and refresh_live:
         try:
-            live_jobs = global_aggregator.fetch_all(query=q, country=country, limit_per_source=25)
+            live_jobs = global_aggregator.fetch_all(
+                query=q_val,
+                country=country_val,
+                include_sample=include_sample,
+                limit_per_source=25
+            )
             if live_jobs:
                 upsert_jobs(live_jobs)
                 results, diagnostics = search_global_jobs_with_diagnostics(
@@ -321,10 +437,15 @@ def search_jobs(
                     max_salary=max_sal_val,
                     salary_currency=sal_curr_val,
                     salary_period=sal_per_val,
-                    limit=limit_val
+                    limit=limit_val,
+                    offset=offset_val,
+                    include_sample=include_sample,
+                    owner_id=owner_id
                 )
-        except Exception:
-            pass
+                live_refresh_status = "ok"
+        except Exception as e:
+            logger.warning(f"[SearchAPI] Live refresh failed for q='{q_val}': {e}")
+            live_refresh_status = "failed"
 
     # Tally evaluated sources across matching pool
     sources_evaluated: Dict[str, int] = {}
@@ -346,6 +467,11 @@ def search_jobs(
     ranked = scorer.rank_jobs(results, profile)
     return {
         "total": len(ranked),
+        "total_matches": diagnostics.get("total_matches", len(ranked)),
+        "limit": limit_val,
+        "offset": offset_val,
+        "demo": include_sample,
+        "live_refresh": live_refresh_status,
         "query": q_val,
         "category_id": cat_id,
         "country": country_val or "All Countries",
@@ -357,19 +483,32 @@ def search_jobs(
         "results": [r.model_dump() for r in ranked]
     }
 
+VALID_REMOTE_REGIONS = {
+    "All", "Worldwide", "Bangladesh Eligible",
+    "Asia-Pacific", "Europe", "North America", "Middle East", "Oceania", "Americas"
+}
+
 @app.get("/api/global/remote")
 def get_remote_jobs(
-    region: Optional[str] = Query("Worldwide", description="Worldwide, Asia-Pacific, Europe, North America"),
-    candidate_origin: str = Query("Bangladesh", description="Applicant home country"),
-    q: Optional[str] = Query(None, description="Keywords"),
-    limit: int = Query(50)
+    region: Optional[str] = Query("Worldwide", description="Worldwide, Bangladesh Eligible, Asia-Pacific, Europe, North America, All"),
+    candidate_origin: str = Query("Bangladesh", max_length=100, description="Applicant home country"),
+    q: Optional[str] = Query(None, max_length=200, description="Keywords"),
+    demo: bool = Query(False),
+    limit: int = Query(50, ge=1, le=200)
 ):
     """Dedicated Remote-First endpoint delivering international and regional remote opportunities."""
+    if region and region not in VALID_REMOTE_REGIONS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unknown region '{region}'. Valid regions: {', '.join(sorted(VALID_REMOTE_REGIONS))}"
+        )
+
     all_remote = search_global_jobs(
         q=q,
         workplace_type="Remote",
         candidate_origin=candidate_origin,
-        limit=limit
+        include_sample=bool(demo),
+        limit=200
     )
 
     if region and region != "All":
@@ -384,7 +523,7 @@ def get_remote_jobs(
         candidate_origin_country=candidate_origin,
         preferred_workplace_type=["Remote"]
     )
-    ranked = scorer.rank_jobs(all_remote, profile)
+    ranked = scorer.rank_jobs(all_remote[:limit], profile)
     return {
         "total": len(ranked),
         "region_filter": region,
@@ -393,25 +532,34 @@ def get_remote_jobs(
     }
 
 @app.get("/api/global/countries")
-def get_country_explorer():
+def get_country_explorer(demo: bool = Query(False)):
     """Country Explorer directory aggregating metrics for major worldwide job markets."""
-    stats = get_country_explorer_stats()
+    stats = get_country_explorer_stats(include_sample=bool(demo))
     return {"countries": stats}
 
 @app.get("/api/global/recommendations")
 def get_recommendations(
-    skills: str = Query("Python, React", description="Candidate skills"),
-    experience: float = Query(2.0, description="Years of experience"),
-    education: str = Query("CSE Student", description="Education level"),
-    candidate_origin: str = Query("Bangladesh", description="Candidate home country"),
+    skills: str = Query("Python, React", max_length=400, description="Candidate skills"),
+    experience: float = Query(2.0, ge=0.0, le=60.0, description="Years of experience"),
+    education: str = Query("CSE Student", max_length=200, description="Education level"),
+    candidate_origin: str = Query("Bangladesh", max_length=100, description="Candidate home country"),
     remote_preferred: bool = Query(True)
 ):
-    """Personalized job recommendations tailoring student, entry-level, or senior positions."""
+    """Personalized job recommendations evaluating eligible jobs across the live catalog."""
     skills_list = [s.strip() for s in skills.split(",") if s.strip()]
-    
-    # Query database
-    all_jobs = search_global_jobs(candidate_origin=candidate_origin, limit=60)
-    
+
+    # Query broader pool (up to 200 per slice, prioritizing fresher/internship if applicable)
+    is_student_or_fresher = experience <= 1.0 or any(k in education.lower() for k in ["student", "fresh", "beginner", "intern"])
+    pool_jobs = search_global_jobs(candidate_origin=candidate_origin, limit=200)
+    if is_student_or_fresher:
+        entry_jobs = search_global_jobs(candidate_origin=candidate_origin, experience_level="Entry Level", limit=100)
+        intern_jobs = search_global_jobs(candidate_origin=candidate_origin, experience_level="Internship", limit=100)
+        seen_ids = {j.id for j in pool_jobs}
+        for ej in entry_jobs + intern_jobs:
+            if ej.id not in seen_ids:
+                pool_jobs.append(ej)
+                seen_ids.add(ej.id)
+
     profile = UserProfile(
         candidate_origin_country=candidate_origin,
         skills=skills_list,
@@ -419,14 +567,13 @@ def get_recommendations(
         education_level=education,
         preferred_workplace_type=["Remote", "Hybrid", "On-site"] if not remote_preferred else ["Remote"]
     )
-    
-    ranked = scorer.rank_jobs(all_jobs, profile)
-    
-    # Boost student / internship opportunities if experience is low or education mentions student
-    is_student_or_fresher = experience <= 1.0 or any(k in education.lower() for k in ["student", "fresh", "beginner", "intern"])
+
+    ranked = scorer.rank_jobs(pool_jobs, profile)
+
     if is_student_or_fresher:
         ranked.sort(key=lambda x: (
-            1 if x.job.experience_level in ["Internship", "Entry Level"] else 0,
+            1 if x.job.experience_level in ["Internship", "Entry Level", "Junior"] else 0,
+            1 if x.job.candidate_eligibility.is_eligible else 0,
             x.score.final_score
         ), reverse=True)
 
@@ -437,66 +584,100 @@ def get_recommendations(
             "experience": experience,
             "education": education
         },
+        "total_evaluated": len(pool_jobs),
         "total_recommendations": len(ranked),
         "results": [r.model_dump() for r in ranked[:25]]
     }
 
 @app.get("/api/global/tracker")
-def list_global_tracked_jobs():
-    """Retrieve all jobs across the 8 application pipeline stages."""
-    return {"tracked_jobs": get_tracked_jobs()}
+def list_global_tracked_jobs(request: Request):
+    """Retrieve all jobs across the 8 application pipeline stages for this user."""
+    owner_id = _resolve_owner_id(request)
+    return {"owner_id": owner_id, "tracked_jobs": get_tracked_jobs(owner_id=owner_id)}
+
+@app.get("/api/global/tracker/history")
+def get_global_tracker_history(request: Request, job_id: Optional[str] = None):
+    owner_id = _resolve_owner_id(request)
+    return {"owner_id": owner_id, "history": get_tracker_history(job_id=job_id, owner_id=owner_id)}
 
 @app.post("/api/global/tracker")
-def update_global_tracked_job(payload: TrackJobRequest):
+def update_global_tracked_job(request: Request, payload: TrackJobRequest):
     """Update pipeline stage, notes, dates, and recruiter contact for a job."""
-    set_job_status(
-        job_id=payload.job_id,
-        status=payload.status,
-        notes=payload.notes,
-        score=payload.score,
-        application_date=payload.application_date,
-        interview_date=payload.interview_date,
-        recruiter_info=payload.recruiter_info,
-        followup_date=payload.followup_date
-    )
-    return {"status": "success", "job_id": payload.job_id, "new_status": payload.status}
+    _check_rate_limit(request, "tracker_write", max_requests=60, window_seconds=60)
+    owner_id = _resolve_owner_id(request)
+    if payload.status not in VALID_TRACKER_STAGES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid tracker status '{payload.status}'. Must be one of: {', '.join(VALID_TRACKER_STAGES)}"
+        )
+    try:
+        set_job_status(
+            job_id=payload.job_id,
+            status=payload.status,
+            notes=payload.notes,
+            score=payload.score,
+            application_date=payload.application_date,
+            interview_date=payload.interview_date,
+            recruiter_info=payload.recruiter_info,
+            followup_date=payload.followup_date,
+            owner_id=owner_id,
+            require_existing_job=True
+        )
+    except ValueError as e:
+        msg = str(e)
+        code = 404 if "does not exist" in msg else 422
+        raise HTTPException(status_code=code, detail=msg)
+    return {"status": "success", "owner_id": owner_id, "job_id": payload.job_id, "new_status": payload.status}
+
+@app.delete("/api/global/tracker/{job_id}")
+def remove_global_tracked_job(request: Request, job_id: str):
+    _check_rate_limit(request, "tracker_write", max_requests=60, window_seconds=60)
+    owner_id = _resolve_owner_id(request)
+    deleted = delete_tracked_job(job_id=job_id, owner_id=owner_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Tracked job not found")
+    return {"status": "success", "deleted": job_id}
 
 @app.get("/api/global/alerts")
-def get_global_alerts():
-    """Retrieve active multi-criteria alerts."""
-    if os.path.exists(ALERTS_PATH):
-        try:
-            with open(ALERTS_PATH, "r", encoding="utf-8") as f:
-                return {"alerts": json.load(f)}
-        except Exception:
-            pass
-    # Default template alerts
-    return {"alerts": [
-        {"title": "Remote Java Jobs - International", "query": "Java", "country": "Worldwide", "remote_only": True, "created_at": "Today"},
-        {"title": "Bangladesh CSE Internships", "query": "Intern", "country": "Bangladesh", "remote_only": False, "created_at": "Yesterday"},
-        {"title": "Germany Software Engineering Jobs", "query": "Software Engineer", "country": "Germany", "remote_only": False, "created_at": "3 days ago"},
-        {"title": "Worldwide Remote SWE", "query": "Software Engineer", "country": "Worldwide", "remote_only": True, "created_at": "1 week ago"}
-    ]}
+def get_global_alerts(request: Request):
+    """Retrieve per-user alert subscriptions and separate matched jobs."""
+    owner_id = _resolve_owner_id(request)
+    subs = list_alert_subscriptions(owner_id=owner_id)
+    matches = list_alert_matches(owner_id=owner_id)
+    return {"owner_id": owner_id, "alerts": subs, "subscriptions": subs, "matches": matches}
 
 @app.post("/api/global/alerts")
-def create_global_alert(payload: CreateAlertRequest):
-    """Save a new user-defined job alert."""
-    alerts = []
-    if os.path.exists(ALERTS_PATH):
-        try:
-            with open(ALERTS_PATH, "r", encoding="utf-8") as f:
-                alerts = json.load(f)
-        except Exception:
-            alerts = []
-    
-    new_alert = payload.model_dump()
-    new_alert["created_at"] = "Just now"
-    alerts.insert(0, new_alert)
-    
-    with open(ALERTS_PATH, "w", encoding="utf-8") as f:
-        json.dump(alerts, f, indent=2)
-        
-    return {"status": "success", "alert": new_alert}
+def create_global_alert(request: Request, payload: CreateAlertRequest):
+    """Save a new user-defined job alert subscription in SQLite."""
+    _check_rate_limit(request, "alerts_write", max_requests=30, window_seconds=60)
+    owner_id = _resolve_owner_id(request)
+    sub = create_alert_subscription(
+        title=payload.title,
+        query=payload.query,
+        country=payload.country,
+        remote_only=payload.remote_only,
+        international_only=payload.international_only,
+        experience_level=payload.experience_level,
+        owner_id=owner_id
+    )
+    return {"status": "success", "alert": sub}
+
+@app.patch("/api/global/alerts/{sub_id}")
+def patch_global_alert(request: Request, sub_id: int, payload: UpdateAlertRequest):
+    _check_rate_limit(request, "alerts_write", max_requests=30, window_seconds=60)
+    owner_id = _resolve_owner_id(request)
+    updated = update_alert_subscription(sub_id=sub_id, is_active=payload.is_active, title=payload.title, owner_id=owner_id)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Alert subscription not found")
+    return {"status": "success", "alert": updated}
+
+@app.delete("/api/global/alerts/{sub_id}")
+def remove_global_alert(request: Request, sub_id: int):
+    _check_rate_limit(request, "alerts_write", max_requests=30, window_seconds=60)
+    owner_id = _resolve_owner_id(request)
+    if not delete_alert_subscription(sub_id=sub_id, owner_id=owner_id):
+        raise HTTPException(status_code=404, detail="Alert subscription not found")
+    return {"status": "success", "deleted_id": sub_id}
 
 @app.get("/api/global/currencies")
 def get_currencies():
@@ -504,13 +685,14 @@ def get_currencies():
     return {
         "base_currency": "USD",
         "rates": EXCHANGE_RATES_TO_USD,
-        "bdt_per_usd": 120.0
+        "bdt_per_usd": 120.0,
+        "metadata": EXCHANGE_RATE_METADATA
     }
 
 # ==================== LEGACY & CORE ENDPOINTS ====================
 
 @app.get("/api/job-roles")
-def get_job_roles(q: Optional[str] = None):
+def get_job_roles(q: Optional[str] = Query(None, max_length=100)):
     """Return structured job roles and skills for intelligent autocomplete."""
     if os.path.exists(JOB_ROLES_PATH):
         with open(JOB_ROLES_PATH, "r", encoding="utf-8") as f:
@@ -532,88 +714,119 @@ def get_taxonomy():
 @app.get("/api/jobs")
 def get_ranked_jobs(
     category_id: int = Query(8, description="BDJobs Category ID"),
-    skills: str = Query("", description="Comma-separated skills"),
-    experience: float = Query(3.0, description="Years of experience"),
-    w_recency: float = Query(0.20, description="Weight for recency"),
-    w_salary: float = Query(0.30, description="Weight for salary"),
-    w_profile: float = Query(0.35, description="Weight for profile match"),
-    w_employer: float = Query(0.15, description="Weight for employer credibility"),
-    include_partners: bool = Query(True, description="Include cross-portal public listings")
+    skills: str = Query("", max_length=400, description="Comma-separated skills"),
+    experience: float = Query(3.0, ge=0.0, le=60.0, description="Years of experience"),
+    w_recency: float = Query(0.20, ge=0.0, le=1.0, description="Weight for recency (0-1)"),
+    w_salary: float = Query(0.30, ge=0.0, le=1.0, description="Weight for salary (0-1)"),
+    w_profile: float = Query(0.35, ge=0.0, le=1.0, description="Weight for profile match (0-1)"),
+    w_employer: float = Query(0.15, ge=0.0, le=1.0, description="Weight for employer credibility (0-1)"),
+    include_partners: bool = Query(False, description="Include sample partner demo listings (deprecated/off by default)")
 ):
-    """Fetch, normalize, score, and rank jobs for a specified category."""
+    """Fetch, normalize, score, and rank jobs for a validated category."""
+    if category_id not in bdjobs_client.category_map:
+        raise HTTPException(status_code=404, detail=f"Category ID {category_id} not found in taxonomy.")
+
+    total_w = w_recency + w_salary + w_profile + w_employer
+    if total_w <= 0:
+        raise HTTPException(status_code=422, detail="At least one scoring weight must be greater than 0.")
+    # Normalize weights to sum to 1.0
+    norm_weights = ScoringWeights(
+        w_recency=w_recency / total_w,
+        w_salary=w_salary / total_w,
+        w_profile=w_profile / total_w,
+        w_employer=w_employer / total_w
+    )
+
     cat_info = bdjobs_client.get_category_info(category_id)
     skills_list = [s.strip() for s in skills.split(",") if s.strip()]
-    
+
     profile = UserProfile(
         target_category_ids=[category_id],
         skills=skills_list,
         experience_years=experience
     )
-    
-    custom_scorer = JobScorer(ScoringWeights(
-        w_recency=w_recency,
-        w_salary=w_salary,
-        w_profile=w_profile,
-        w_employer=w_employer
-    ))
-    
+
+    custom_scorer = JobScorer(norm_weights)
+
     jobs = bdjobs_client.fetch_jobs_by_category(category_id, page=1, rpp=50)
-    
+    data_freshness = "live" if jobs else "cached_fallback"
+
     if include_partners:
         partner_jobs = fetch_sample_partner_jobs(category_id, cat_info['name'])
         jobs.extend(partner_jobs)
-        
+
     if jobs:
-        upsert_jobs(jobs)
+        upsert_jobs([j for j in jobs if not j.is_sample])
     else:
-        # Fallback to local cached DB jobs for this category so users never get 0
+        # Fallback to local cached DB jobs for this category, explicitly tagged cached_fallback
         jobs = search_global_jobs(category_id=category_id, limit=50)
-        
+
     ranked = custom_scorer.rank_jobs(jobs, profile)
-    
+
     return {
         "category": cat_info,
+        "data_freshness": data_freshness,
+        "weights_applied": norm_weights.model_dump(),
         "total_evaluated": len(ranked),
         "results": [r.model_dump() for r in ranked]
     }
 
 @app.post("/api/ingest/linkedin")
-def ingest_linkedin_job(payload: LinkedInIngestRequest):
-    """ToS-Compliant structured paste parser for LinkedIn listings."""
+def ingest_linkedin_job(request: Request, payload: LinkedInIngestRequest):
+    """ToS-Compliant structured paste parser for LinkedIn listings (private to submitter)."""
+    _check_rate_limit(request, "paste_ingest", max_requests=20, window_seconds=60)
     cat_info = bdjobs_client.get_category_info(payload.target_category_id)
     job = parse_pasted_linkedin_text(payload.text, payload.target_category_id, cat_info['name'])
-    
+
     if not job:
         raise HTTPException(status_code=400, detail="Could not parse job from pasted text.")
-        
+
+    try:
+        apply_resolver.validate_apply_url(job.apply_url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    owner_id = _resolve_owner_id(request)
+    job.owner_id = owner_id
+    job.is_user_submitted = True
+
     profile = UserProfile(
         target_category_ids=[payload.target_category_id],
         skills=payload.user_skills,
         experience_years=payload.user_experience
     )
-    
+
     upsert_jobs([job])
     scored = scorer.score_job(job, profile)
     return scored.model_dump()
 
 @app.post("/api/ingest/facebook")
-def ingest_facebook_job(payload: FacebookIngestRequest):
+def ingest_facebook_job(request: Request, payload: FacebookIngestRequest):
     """
-    ToS-Compliant manual-paste or Graph API ingestion for Facebook job posts.
-    Adheres strictly to Facebook's automated scraping prohibition.
+    ToS-Compliant manual-paste or Graph API ingestion for Facebook job posts (private to submitter).
     """
+    _check_rate_limit(request, "paste_ingest", max_requests=20, window_seconds=60)
     cat_info = bdjobs_client.get_category_info(payload.target_category_id)
     job = parse_pasted_facebook_text(payload.text, payload.target_category_id, cat_info['name'])
-    
+
     if not job:
         raise HTTPException(status_code=400, detail="Could not parse job from pasted Facebook text.")
-        
+
+    try:
+        apply_resolver.validate_apply_url(job.apply_url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    owner_id = _resolve_owner_id(request)
+    job.owner_id = owner_id
+    job.is_user_submitted = True
+
     profile = UserProfile(
         target_category_ids=[payload.target_category_id],
         skills=payload.user_skills,
         experience_years=payload.user_experience
     )
-    
+
     upsert_jobs([job])
     scored = scorer.score_job(job, profile)
     return scored.model_dump()
@@ -623,10 +836,7 @@ def ingest_facebook_job(payload: FacebookIngestRequest):
 def resolve_job_application(payload: ResolveApplyRequest):
     """
     Intelligently analyzes and resolves job application URLs for international platforms.
-    Detects ATS (Workday, Greenhouse, Lever, etc.), job boards (LinkedIn, Indeed, etc.),
-    company career sites, or quick/one-click applications.
-    Unwraps redirects, detects authentication barriers, preserves job info,
-    and strictly forbids routing international applications to BDJobs.
+    Validates URL scheme/host strictly and rejects unsafe URLs (javascript:, data:, relative paths).
     """
     target_url = payload.apply_url
     title = payload.title
@@ -635,7 +845,6 @@ def resolve_job_application(payload: ResolveApplyRequest):
     skills = payload.skills
     source = payload.source
 
-    # If job exists in DB, backfill any missing details
     if payload.job_id:
         existing = get_job_by_id(payload.job_id)
         if existing:
@@ -649,61 +858,72 @@ def resolve_job_application(payload: ResolveApplyRequest):
     if not target_url:
         raise HTTPException(status_code=400, detail="Apply URL or valid job_id required")
 
-    return apply_resolver.resolve_application(
-        job_id=payload.job_id,
-        apply_url=target_url,
-        job_title=title or "",
-        company_name=company or "",
-        location=location or "",
-        skills=skills or [],
-        job_source=source or "Global"
-    )
+    try:
+        return apply_resolver.resolve_application(
+            job_id=payload.job_id,
+            apply_url=target_url,
+            job_title=title or "",
+            company_name=company or "",
+            location=location or "",
+            skills=skills or [],
+            job_source=source or "Global"
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 @app.get("/api/apply/job/{job_id}", response_model=ApplicationResolution)
 def get_job_application_flow(job_id: str):
-    """
-    Returns the resolved application flow for any job ID in the system.
-    """
+    """Returns the resolved application flow for any job ID in the system."""
     job = get_job_by_id(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found in catalog")
 
-    return apply_resolver.resolve_application(
-        job_id=job.id,
-        apply_url=job.apply_url,
-        job_title=job.title,
-        company_name=job.company.name,
-        location=job.location or job.country,
-        skills=job.skills_required,
-        job_source=job.source
-    )
+    try:
+        return apply_resolver.resolve_application(
+            job_id=job.id,
+            apply_url=job.apply_url,
+            job_title=job.title,
+            company_name=job.company.name,
+            location=job.location or job.country,
+            skills=job.skills_required,
+            job_source=job.source
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 @app.get("/api/analytics")
-def get_analytics(category_id: Optional[int] = None):
-    return get_market_analytics(category_id)
+def get_analytics(category_id: Optional[int] = None, demo: bool = Query(False)):
+    return get_market_analytics(category_id, include_sample=bool(demo))
 
 @app.get("/api/tracker")
-def list_tracked_jobs():
-    return {"tracked_jobs": get_tracked_jobs()}
+def list_tracked_jobs(request: Request):
+    owner_id = _resolve_owner_id(request)
+    return {"owner_id": owner_id, "tracked_jobs": get_tracked_jobs(owner_id=owner_id)}
 
 @app.post("/api/tracker")
-def update_tracked_job(payload: TrackJobRequest):
-    set_job_status(payload.job_id, payload.status, payload.notes, payload.score)
-    return {"status": "success", "job_id": payload.job_id, "new_status": payload.status}
+def update_tracked_job(request: Request, payload: TrackJobRequest):
+    return update_global_tracked_job(request, payload)
 
 @app.get("/api/alerts")
-def get_alerts():
-    return get_global_alerts()
+def get_alerts(request: Request):
+    return get_global_alerts(request)
+
+def _extract_max_salary_usd(salary_str: str) -> float:
+    from core.normalizer import parse_salary
+    info = parse_salary(salary_str, "USD")
+    if not info.disclosed:
+        return 0.0
+    return float(info.salary_usd_max or info.salary_usd_min or 0.0)
 
 @app.get("/api/companies")
 def list_companies(
-    q: Optional[str] = None,
-    industry: Optional[str] = None,
+    q: Optional[str] = Query(None, max_length=100),
+    industry: Optional[str] = Query(None, max_length=100),
     remote_only: bool = False,
     sort_by: str = "name"
 ):
     """
-    Returns curated company directory with industry, typical roles, remote policy, and verified salary ranges.
+    Returns curated company directory with industry, typical roles, remote policy, and parsed numeric salary sorting.
     """
     if not os.path.exists(COMPANIES_PATH):
         return {"total": 0, "companies": []}
@@ -733,7 +953,7 @@ def list_companies(
         filtered.append(c)
 
     if sort_by == "salary_desc":
-        filtered.sort(key=lambda x: ("$" in x.get("salary_range", ""), x.get("salary_range", "")), reverse=True)
+        filtered.sort(key=lambda x: _extract_max_salary_usd(x.get("salary_range", "")), reverse=True)
     elif sort_by == "name":
         filtered.sort(key=lambda x: x.get("name", "").lower())
 
@@ -866,7 +1086,14 @@ def serve_dashboard():
 
 @app.api_route("/healthz", methods=["GET", "HEAD"])
 def healthz():
-    return {"status": "healthy"}
+    try:
+        conn = get_connection()
+        db_jobs = conn.cursor().execute("SELECT COUNT(*) FROM jobs WHERE COALESCE(is_sample, 0) = 0").fetchone()[0]
+        conn.close()
+        active_sources = len(source_registry.get_active_sources())
+        return {"status": "healthy", "db_ok": True, "live_jobs_count": db_jobs, "active_sources": active_sources}
+    except Exception as e:
+        return JSONResponse(status_code=503, content={"status": "unhealthy", "db_ok": False, "error": str(e)})
 
 
 if __name__ == "__main__":

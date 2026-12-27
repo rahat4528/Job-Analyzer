@@ -78,15 +78,21 @@ ABBREVIATION_TO_IANA = {
     "BANGLADESH": "Asia/Dhaka"
 }
 
-def parse_time_str(t_str: str) -> float:
+def parse_time_str(t_str: str, strict: bool = False) -> float:
     """Parse '09:00', '9:30', '9am', '5pm' into decimal hours (e.g., 9.5)."""
+    if not t_str or not isinstance(t_str, str):
+        if strict:
+            raise ValueError("Time string cannot be empty.")
+        return 9.0
     t_clean = t_str.strip().lower()
-    
+
     # Check 12-hour am/pm
     m_12 = re.match(r'^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$', t_clean)
     if m_12:
         hours = int(m_12.group(1))
         mins = int(m_12.group(2) or 0)
+        if not (1 <= hours <= 12) or not (0 <= mins < 60):
+            raise ValueError(f"Invalid 12-hour time: {t_str}")
         meridiem = m_12.group(3)
         if meridiem == 'pm' and hours != 12:
             hours += 12
@@ -95,12 +101,21 @@ def parse_time_str(t_str: str) -> float:
         return hours + (mins / 60.0)
 
     # Check 24-hour hh:mm
-    m_24 = re.match(r'^(\d{1,2})(?::(\d{2}))?$', t_clean)
+    m_24 = re.match(r'^(\d{1,2}):(\d{2})$', t_clean)
     if m_24:
         hours = int(m_24.group(1))
-        mins = int(m_24.group(2) or 0)
+        mins = int(m_24.group(2))
+        if not (0 <= hours <= 23) or not (0 <= mins < 60):
+            raise ValueError(f"Invalid 24-hour time: {t_str}")
         return hours + (mins / 60.0)
 
+    if not strict:
+        m_hr = re.match(r'^(\d{1,2})$', t_clean)
+        if m_hr and 0 <= int(m_hr.group(1)) <= 23:
+            return float(int(m_hr.group(1)))
+
+    if strict:
+        raise ValueError(f"Invalid time format '{t_str}'. Expected HH:MM (e.g., '09:00').")
     return 9.0
 
 def format_decimal_hour(h: float, include_offset: int = 0) -> str:
@@ -119,12 +134,19 @@ def format_decimal_hour(h: float, include_offset: int = 0) -> str:
         time_str += f" ({day_shift})"
     return time_str
 
-def resolve_timezone_info(tz_input: str, eval_dt: Optional[datetime] = None) -> Tuple[ZoneInfo, str, str, float]:
+def resolve_timezone_info(
+    tz_input: str,
+    eval_dt: Optional[datetime] = None,
+    strict: bool = False
+) -> Tuple[ZoneInfo, str, str, float]:
     """
     Dynamically resolve timezone identifier or abbreviation using current date
     to determine accurate standard/daylight offsets.
     Returns: (zone_info_obj, display_name, utc_offset_str, offset_hours)
     """
+    if not tz_input or not isinstance(tz_input, str) or not tz_input.strip():
+        raise ValueError("Timezone identifier cannot be empty.")
+
     if eval_dt is None:
         eval_dt = datetime.now(timezone.utc)
 
@@ -136,19 +158,21 @@ def resolve_timezone_info(tz_input: str, eval_dt: Optional[datetime] = None) -> 
         sign = 1 if m_offset.group(1) == '+' else -1
         hrs = int(m_offset.group(2))
         mins = int(m_offset.group(3) or 0)
+        if hrs > 14 or mins >= 60:
+            raise ValueError(f"UTC offset out of valid range: {tz_input}")
         delta_hrs = sign * (hrs + mins / 60.0)
-        tz_offset = timezone(timedelta(hours=delta_hrs))
         off_str = f"UTC{m_offset.group(1)}{hrs:02d}:{mins:02d}" if mins else f"UTC{m_offset.group(1)}{hrs}"
-        # We can represent it as ZoneInfo('UTC') with offset or timezone object
         return (ZoneInfo("UTC"), f"UTC {off_str}", off_str, delta_hrs)
 
     # IANA name direct or via abbreviation lookup
     iana_key = ABBREVIATION_TO_IANA.get(cleaned, tz_input.strip())
-    
+
     try:
         zi = ZoneInfo(iana_key)
     except Exception:
-        # Fallback if unknown
+        if strict:
+            raise ValueError(f"Unknown or invalid timezone: '{tz_input}'. Use a valid IANA zone like 'Asia/Dhaka' or 'America/New_York'.")
+        # Fallback only in non-strict mode (e.g. free-text job description parsing)
         if "DHAKA" in cleaned or "BANGLADESH" in cleaned or "BST" in cleaned:
             zi = ZoneInfo("Asia/Dhaka")
         elif "EASTERN" in cleaned or "EST" in cleaned or "EDT" in cleaned or "NEW YORK" in cleaned:
@@ -166,7 +190,7 @@ def resolve_timezone_info(tz_input: str, eval_dt: Optional[datetime] = None) -> 
         elif "SINGAPORE" in cleaned or "SGT" in cleaned:
             zi = ZoneInfo("Asia/Singapore")
         else:
-            zi = ZoneInfo("UTC")
+            raise ValueError(f"Unknown timezone: '{tz_input}'")
 
     local_dt = eval_dt.astimezone(zi)
     offset_delta = local_dt.utcoffset() or timedelta(0)
@@ -274,6 +298,17 @@ class TimezoneFeasibilityEngine:
         Execute comprehensive Time-Zone & Working Hours Feasibility analysis.
         Adheres strictly to the requested JSON schema.
         """
+        if required_overlap_hours < 0.0 or required_overlap_hours > 12.0:
+            raise ValueError("required_overlap_hours must be between 0 and 12.")
+
+        # Validate explicit inputs up front before job description overrides
+        resolve_timezone_info(candidate_timezone, self.eval_date, strict=True)
+        resolve_timezone_info(employer_timezone, self.eval_date, strict=True)
+        cand_pref_start = parse_time_str(candidate_preferred_window[0], strict=True)
+        cand_pref_end = parse_time_str(candidate_preferred_window[1], strict=True)
+        emp_start = parse_time_str(employer_core_window[0], strict=True)
+        emp_end = parse_time_str(employer_core_window[1], strict=True)
+
         # If job description text provided, merge extracted context
         if job_description_text:
             parsed = self.extract_job_timezone_requirements(job_description_text)
@@ -282,21 +317,19 @@ class TimezoneFeasibilityEngine:
                 required_overlap_hours = parsed.get("required_overlap_hours", required_overlap_hours)
                 employer_core_window = (parsed.get("core_hours_start", employer_core_window[0]),
                                         parsed.get("core_hours_end", employer_core_window[1]))
+                emp_start = parse_time_str(employer_core_window[0])
+                emp_end = parse_time_str(employer_core_window[1])
 
         # Dynamic timezone offset resolution
-        _, cand_disp, cand_offset_str, cand_offset_hrs = resolve_timezone_info(candidate_timezone, self.eval_date)
-        _, emp_disp, emp_offset_str, emp_offset_hrs = resolve_timezone_info(employer_timezone, self.eval_date)
+        _, cand_disp, cand_offset_str, cand_offset_hrs = resolve_timezone_info(candidate_timezone, self.eval_date, strict=True)
+        _, emp_disp, emp_offset_str, emp_offset_hrs = resolve_timezone_info(employer_timezone, self.eval_date, strict=True)
 
         offset_delta_hrs = cand_offset_hrs - emp_offset_hrs
 
         # Decimal hours
-        emp_start = parse_time_str(employer_core_window[0])
-        emp_end = parse_time_str(employer_core_window[1])
         if emp_end <= emp_start:
             emp_end += 24.0 # Overnight shift
 
-        cand_pref_start = parse_time_str(candidate_preferred_window[0])
-        cand_pref_end = parse_time_str(candidate_preferred_window[1])
         if cand_pref_end <= cand_pref_start:
             cand_pref_end += 24.0
 

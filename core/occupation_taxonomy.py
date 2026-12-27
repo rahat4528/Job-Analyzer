@@ -150,6 +150,8 @@ def normalize_search_query(query: str) -> List[str]:
     
     clean_q = re.sub(r"[^\w\s\+\#/-]", " ", query).strip().lower()
     clean_q = re.sub(r"\s+", " ", clean_q)
+    if not clean_q:
+        return []
     
     # Direct match in taxonomy
     for key, synonyms in OCCUPATION_SYNONYMS.items():

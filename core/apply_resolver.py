@@ -317,6 +317,27 @@ class JobApplicationResolver:
     and strictly forbids routing international jobs to BDJobs.
     """
 
+    def validate_apply_url(self, url: str) -> str:
+        """Strictly validate that application URL uses http/https/mailto with a valid host."""
+        if not url or not isinstance(url, str):
+            raise ValueError("Application URL is required.")
+        cleaned = url.strip()
+        if any(c in cleaned for c in ["\r", "\n", "\x00"]):
+            raise ValueError("Invalid characters in application URL.")
+        parsed = urllib.parse.urlparse(cleaned)
+        scheme = (parsed.scheme or "").lower()
+        if scheme in ("http", "https"):
+            host = (parsed.hostname or "").strip()
+            if not host or ("." not in host and host != "localhost"):
+                raise ValueError(f"Application URL must include a valid host: {cleaned}")
+            return cleaned
+        if scheme == "mailto":
+            email_addr = parsed.path.strip()
+            if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email_addr):
+                raise ValueError(f"Invalid mailto application address: {cleaned}")
+            return cleaned
+        raise ValueError(f"Unsupported or unsafe application URL scheme: {scheme or 'none'}")
+
     def is_bangladesh_url(self, url: str) -> bool:
         """Checks if URL belongs to any Bangladesh-specific platform."""
         if not url:
@@ -391,8 +412,10 @@ class JobApplicationResolver:
         checks for auth barriers, and prevents Bangladesh platform pollution.
         """
         skills = skills or []
-        original_url = apply_url or ""
-        unwrapped_url = self.unwrap_redirect(original_url)
+        original_url = self.validate_apply_url(apply_url or "")
+        unwrapped_url = self.unwrap_redirect(original_url) if not original_url.lower().startswith("mailto:") else original_url
+        if not unwrapped_url.lower().startswith("mailto:"):
+            unwrapped_url = self.validate_apply_url(unwrapped_url)
 
         # Strict Bangladesh / BDJobs Exclusion Check
         is_bd_platform = self.is_bangladesh_url(unwrapped_url) or self.is_bangladesh_url(original_url) or job_source.lower() == "bdjobs"

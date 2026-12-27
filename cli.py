@@ -2,7 +2,17 @@ import argparse
 import json
 import os
 import sys
-from tabulate import tabulate
+try:
+    from tabulate import tabulate
+except ImportError:
+    def tabulate(rows, headers=(), tablefmt=None):
+        lines = []
+        if headers:
+            lines.append(" | ".join(str(h) for h in headers))
+            lines.append("-" * len(lines[0]))
+        for row in rows:
+            lines.append(" | ".join(str(c) for c in row))
+        return "\n".join(lines)
 from core.models import UserProfile, ScoringWeights
 from ingestion.bdjobs_client import BDJobsClient
 from ingestion.public_portals import fetch_sample_partner_jobs
@@ -16,7 +26,7 @@ def main():
     parser.add_argument("--experience", "-e", type=float, default=3.0, help="Years of experience (default: 3.0)")
     parser.add_argument("--limit", "-l", type=int, default=15, help="Number of jobs to display (default: 15)")
     parser.add_argument("--list-categories", action="store_true", help="List all 64 verified BDJobs categories with active vacancy stats")
-    parser.add_argument("--include-partners", action="store_true", default=True, help="Include partner portals (Skill.jobs, Chakri)")
+    parser.add_argument("--include-partners", action="store_true", default=False, help="Include sample partner demo listings (off by default)")
     parser.add_argument("--paste-linkedin", type=str, default="", help="Path to text file containing pasted LinkedIn job post")
 
     args = parser.parse_args()

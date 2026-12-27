@@ -82,12 +82,15 @@ class ArbeitnowConnector(BaseSharedConnector):
             workplace_type, remote_elig = classify_remote_policy(title, raw_loc, desc[:400])
             if is_remote and workplace_type != "Remote":
                 workplace_type = "Remote"
-                if not remote_elig.allowed_countries:
-                    remote_elig.policy = "Worldwide"
+                if not remote_elig.allowed_countries and not remote_elig.allowed_regions:
+                    if any(w in raw_loc.lower() for w in ["worldwide", "anywhere", "global"]):
+                        remote_elig.policy = "Worldwide"
+                        remote_elig.accepts_international = True
 
             cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
             tags = item.get("tags", [])
             apply_url = item.get("url", f"https://www.arbeitnow.com/jobs/{slug}")
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:500])
 
             # Parse timestamp
             pub_date = now
@@ -119,6 +122,7 @@ class ArbeitnowConnector(BaseSharedConnector):
                 updated_at=pub_date,
                 collected_at=now,
                 salary=SalaryInfo(disclosed=False, raw_text="Disclosed on Application"),
+                experience_level=exp_lvl,
                 skills_required=tags[:8],
                 job_context=desc[:600],
                 apply_url=apply_url,
@@ -178,6 +182,7 @@ class RemotiveConnector(BaseSharedConnector):
             sal = parse_salary(item.get("salary", "Disclosed on Application"), "USD")
             tags = item.get("tags", [])
             apply_url = item.get("url", f"https://remotive.com/remote-jobs/{job_id}")
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:500])
 
             pub_date = now
             pub_str = item.get("publication_date")
@@ -208,6 +213,7 @@ class RemotiveConnector(BaseSharedConnector):
                 updated_at=pub_date,
                 collected_at=now,
                 salary=sal,
+                experience_level=exp_lvl,
                 skills_required=tags[:8],
                 job_context=desc[:500],
                 apply_url=apply_url,
@@ -276,6 +282,8 @@ class JobicyConnector(BaseSharedConnector):
                 except Exception:
                     pub_date = now
 
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:500])
+
             jobs.append(NormalizedJob(
                 id=f"jobicy-{job_id}",
                 source="Jobicy Worldwide Remote API",
@@ -297,6 +305,7 @@ class JobicyConnector(BaseSharedConnector):
                 updated_at=pub_date,
                 collected_at=now,
                 salary=sal,
+                experience_level=exp_lvl,
                 skills_required=([s.strip() for s in item.get("jobIndustry")] if isinstance(item.get("jobIndustry"), list) else [s.strip() for s in str(item.get("jobIndustry", "")).split(",") if s.strip()])[:6],
                 job_context=desc[:500],
                 apply_url=apply_url,
@@ -360,6 +369,7 @@ class WWRRssConnector(BaseSharedConnector):
             cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
 
             slug = re.sub(r"[^\w-]", "", link.split("/")[-1]) or f"wwr-{len(jobs)}"
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:500])
 
             jobs.append(NormalizedJob(
                 id=f"wwr-{slug}",
@@ -382,6 +392,7 @@ class WWRRssConnector(BaseSharedConnector):
                 updated_at=now,
                 collected_at=now,
                 salary=SalaryInfo(disclosed=False, raw_text="Disclosed on Application"),
+                experience_level=exp_lvl,
                 skills_required=[self.category_name],
                 job_context=desc[:500],
                 apply_url=link,
@@ -442,6 +453,7 @@ class GreenhouseConnector(BaseSharedConnector):
             # Detect department / skill keywords
             departments = [d.get("name") for d in item.get("departments", []) if d.get("name")]
             skills = departments if departments else ["Software Engineering"]
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, content[:500])
 
             jobs.append(NormalizedJob(
                 id=f"gh-{self.board_token}-{job_id}",
@@ -464,6 +476,7 @@ class GreenhouseConnector(BaseSharedConnector):
                 updated_at=pub_date,
                 collected_at=now,
                 salary=sal,
+                experience_level=exp_lvl,
                 skills_required=skills[:6],
                 job_context=content[:500],
                 apply_url=apply_url,
@@ -523,6 +536,7 @@ class LeverConnector(BaseSharedConnector):
 
             team = cats.get("team") or cats.get("department")
             skills = [team] if team else ["Engineering"]
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:500])
 
             jobs.append(NormalizedJob(
                 id=f"lever-{self.company_slug}-{job_id}",
@@ -545,6 +559,7 @@ class LeverConnector(BaseSharedConnector):
                 updated_at=pub_date,
                 collected_at=now,
                 salary=SalaryInfo(disclosed=False, raw_text="Disclosed on Application"),
+                experience_level=exp_lvl,
                 skills_required=skills[:6],
                 job_context=desc[:500],
                 apply_url=apply_url,
@@ -591,10 +606,12 @@ class AshbyConnector(BaseSharedConnector):
 
             city, country, region = normalize_location(loc_str)
             workplace_type, remote_elig = classify_remote_policy(title, loc_str, "")
-            if is_remote:
+            if is_remote and workplace_type != "Remote":
                 workplace_type = "Remote"
-                if not remote_elig.allowed_countries:
-                    remote_elig.policy = "Worldwide"
+                if not remote_elig.allowed_countries and not remote_elig.allowed_regions:
+                    if any(w in loc_str.lower() for w in ["worldwide", "anywhere", "global"]):
+                        remote_elig.policy = "Worldwide"
+                        remote_elig.accepts_international = True
 
             cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
             apply_url = item.get("jobUrl", f"https://jobs.ashbyhq.com/{self.company_slug}/{job_id}")
@@ -609,6 +626,7 @@ class AshbyConnector(BaseSharedConnector):
 
             dept = item.get("department", "Engineering")
             skills = [dept] if dept else ["Engineering"]
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, "")
 
             jobs.append(NormalizedJob(
                 id=f"ashby-{self.company_slug}-{job_id}",
@@ -631,6 +649,7 @@ class AshbyConnector(BaseSharedConnector):
                 updated_at=pub_date,
                 collected_at=now,
                 salary=SalaryInfo(disclosed=False, raw_text="Disclosed on Application"),
+                experience_level=exp_lvl,
                 skills_required=skills[:6],
                 job_context=f"Role at {self.company_name} in {dept}.",
                 apply_url=apply_url,
@@ -679,6 +698,7 @@ class SmartRecruitersConnector(BaseSharedConnector):
             workplace_type, remote_elig = classify_remote_policy(title, loc_str, "")
             cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
             apply_url = f"https://jobs.smartrecruiters.com/{self.company_slug}/{job_id}"
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, "")
 
             jobs.append(NormalizedJob(
                 id=f"sr-{self.company_slug}-{job_id}",
@@ -701,6 +721,7 @@ class SmartRecruitersConnector(BaseSharedConnector):
                 updated_at=now,
                 collected_at=now,
                 salary=SalaryInfo(disclosed=False, raw_text="Disclosed on Application"),
+                experience_level=exp_lvl,
                 skills_required=["Enterprise Software"],
                 job_context=f"Position at {self.company_name}.",
                 apply_url=apply_url,

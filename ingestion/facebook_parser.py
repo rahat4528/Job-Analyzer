@@ -3,7 +3,7 @@ import uuid
 from typing import Optional
 from datetime import datetime, timezone, timedelta
 from core.models import NormalizedJob, CompanyInfo, WorkplaceType, RemoteEligibility
-from core.normalizer import parse_salary, parse_experience, classify_company_tier
+from core.normalizer import parse_salary, parse_experience, classify_company_tier, classify_experience_level
 
 def parse_pasted_facebook_text(text: str, target_category_id: int = 8, category_name: str = "IT/Telecommunication") -> Optional[NormalizedJob]:
     """
@@ -70,15 +70,15 @@ def parse_pasted_facebook_text(text: str, target_category_id: int = 8, category_
 
     # 4. Extract Company Name
     company_patterns = [
-        r'(?:company|organization|agency|firm)\s*[:\-–]\s*([^\n\r,]+)',
-        r'(?:at|with)\s+([A-Z][A-Za-z0-9\s\.\&\-]{2,40})(?:\s+is\s+hiring|\s+located|\.|\n)',
-        r'(?:welcome\s+to|team\s+at)\s+([A-Za-z0-9\s\.\&\-]{2,40})'
+        (r'(?:company|organization|agency|firm)\s*[:\-–]\s*([^\n\r,]+)', re.IGNORECASE),
+        (r'(?:\bat\b|\bwith\b)\s+([A-Z][A-Za-z0-9\.\&\-]+(?:\s+[A-Z][A-Za-z0-9\.\&\-]+){0,4})(?:\s+is\s+hiring|\s+located|[.,!\n]|$)', 0),
+        (r'(?:welcome\s+to|team\s+at)\s+([A-Za-z0-9\s\.\&\-]{2,40})', re.IGNORECASE),
     ]
-    for pat in company_patterns:
-        m = re.search(pat, clean_text, re.IGNORECASE)
+    for pat, flags in company_patterns:
+        m = re.search(pat, clean_text, flags)
         if m:
             candidate_company = m.group(1).strip().strip("!.,:;")
-            if len(candidate_company) < 50:
+            if 1 < len(candidate_company) < 50:
                 company_name = candidate_company
                 break
 
@@ -124,9 +124,11 @@ def parse_pasted_facebook_text(text: str, target_category_id: int = 8, category_
         publish_date=pub_date,
         deadline=deadline,
         experience=exp_info,
+        experience_level=classify_experience_level(exp_info, title, job_context),
         salary=sal_info,
         job_type="FullTime",
         vacancies=1,
         job_context=job_context,
-        apply_url=apply_url
+        apply_url=apply_url,
+        is_user_submitted=True
     )

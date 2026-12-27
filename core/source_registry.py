@@ -52,6 +52,7 @@ class SourceMetadata(BaseModel):
     last_error: Optional[str] = None
     jobs_found: int = 0
     jobs_deduped: int = 0
+    consecutive_failures: int = 0
     status: str = "UNAVAILABLE" # ACTIVE, PARTIAL, UNAVAILABLE, ERROR
     http_status: Optional[int] = None
     notes: Optional[str] = None
@@ -557,12 +558,15 @@ class SourceRegistry:
                 pass
 
     def save_state(self):
-        """Persists current health status and metrics to disk."""
+        """Persists current health status and metrics to disk (skipped in testing unless overridden)."""
+        if os.environ.get("JOB_ANALYZER_TESTING") == "1" and not os.environ.get("JOB_ANALYZER_REGISTRY_PATH"):
+            return
+        target_path = os.environ.get("JOB_ANALYZER_REGISTRY_PATH") or self._registry_path
         with self._lock:
             try:
-                os.makedirs(os.path.dirname(self._registry_path), exist_ok=True)
+                os.makedirs(os.path.dirname(target_path), exist_ok=True)
                 data = {sid: s.model_dump() for sid, s in self._sources.items()}
-                with open(self._registry_path, "w", encoding="utf-8") as f:
+                with open(target_path, "w", encoding="utf-8") as f:
                     json.dump(data, f, indent=2)
             except Exception:
                 pass
@@ -602,8 +606,14 @@ class SourceRegistry:
                 src.last_error = None
                 src.jobs_found = jobs_found
                 src.jobs_deduped = jobs_deduped
+                src.consecutive_failures = 0
             else:
                 src.last_error = error_message
+                if status == "ERROR":
+                    src.consecutive_failures += 1
+                    if src.consecutive_failures >= 5:
+                        src.enabled = False
+                        src.notes = f"Auto-disabled after {src.consecutive_failures} consecutive failures."
 
     def get_health_summary(self) -> Dict[str, Any]:
         """Provides diagnostic health summary for developer/admin dashboard."""

@@ -6,7 +6,7 @@ import time
 from typing import List, Optional, Dict
 from datetime import datetime, timezone
 from core.models import NormalizedJob, CompanyInfo
-from core.normalizer import parse_salary, parse_experience, parse_date, classify_company_tier, clean_html
+from core.normalizer import parse_salary, parse_experience, parse_date, classify_company_tier, clean_html, classify_experience_level
 
 API_ENDPOINT = "https://api.bdjobs.com/Jobs/api/JobSearch/GetJobSearch"
 
@@ -118,6 +118,9 @@ class BDJobsClient:
                     # Direct Apply link
                     apply_url = f"https://jobs.bdjobs.com/jobdetails.asp?id={job_id}"
                     
+                    ctx = clean_html(item.get('jobContext', ''))
+                    exp_lvl = classify_experience_level(exp_info, title, ctx)
+
                     normalized_jobs.append(NormalizedJob(
                         id=f"bdjobs-{job_id}",
                         source="BDJobs",
@@ -130,10 +133,11 @@ class BDJobsClient:
                         publish_date=pub_date,
                         deadline=dead_date,
                         experience=exp_info,
+                        experience_level=exp_lvl,
                         salary=salary_info,
                         job_type=item.get('JobType', 'FullTime'),
                         vacancies=int(item.get('Vacancies') or 1),
-                        job_context=clean_html(item.get('jobContext', '')),
+                        job_context=ctx,
                         apply_url=apply_url
                     ))
                     

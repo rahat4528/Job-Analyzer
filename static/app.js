@@ -4,6 +4,39 @@ let currentTaxonomy = { categories: [], industries: [] };
 let currentTab = "Functional";
 let loadedJobs = [];
 let activeCompanyFilter = null;
+let currentPageOffset = 0;
+const PAGE_SIZE = 50;
+
+function getClientUserId() {
+  try {
+    let uid = localStorage.getItem("ja_uid");
+    if (!uid) {
+      uid = "u_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      localStorage.setItem("ja_uid", uid);
+    }
+    return uid;
+  } catch (e) {
+    return "default";
+  }
+}
+
+function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  headers.set("X-User-Id", getClientUserId());
+  return fetch(url, { ...options, headers });
+}
+
+function safeUrl(raw) {
+  if (!raw || typeof raw !== "string") return "#";
+  const trimmed = raw.trim();
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    if (["http:", "https:", "mailto:"].includes(parsed.protocol)) {
+      return parsed.href;
+    }
+  } catch (e) {}
+  return "#";
+}
 
 const GLOBAL_CONNECTORS = [
   { id: 901, name: "Remote OK (Worldwide Tech)", source: "Remote OK", job_count: "Global" },
@@ -237,14 +270,52 @@ function setSalaryCurrency(curr) {
   loadJobs();
 }
 
+function restoreSearchParamsFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get("q");
+    const country = params.get("country");
+    const workplace = params.get("workplace");
+    const sort = params.get("sort");
+    if (q !== null) {
+      const el = document.getElementById("global-search-input");
+      if (el) el.value = q;
+    }
+    if (country !== null) {
+      const el = document.getElementById("filter-country");
+      if (el) el.value = country;
+    }
+    if (workplace !== null) {
+      const el = document.getElementById("filter-workplace");
+      if (el) el.value = workplace;
+    }
+    if (sort !== null) {
+      const el = document.getElementById("filter-sort");
+      if (el) el.value = sort;
+    }
+  } catch (e) {}
+}
+
+function syncSearchParamsToUrl(query, country, workplace, sortBy) {
+  try {
+    const url = new URL(window.location.href);
+    if (query) url.searchParams.set("q", query); else url.searchParams.delete("q");
+    if (country && country !== "Worldwide") url.searchParams.set("country", country); else url.searchParams.delete("country");
+    if (workplace && workplace !== "All") url.searchParams.set("workplace", workplace); else url.searchParams.delete("workplace");
+    if (sortBy && sortBy !== "recent") url.searchParams.set("sort", sortBy); else url.searchParams.delete("sort");
+    window.history.replaceState({}, "", url.toString());
+  } catch (e) {}
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   initEventListeners();
+  restoreSearchParamsFromUrl();
   setupBookmarkletLink();
   loadTaxonomy();
   loadTrackedJobsCount();
   loadAlertsCount();
   loadSourceHealthTabBadge();
-  loadJobs(); // Initial catalog load
+  loadJobs(false, 0); // Initial catalog load
 });
 
 function initEventListeners() {
@@ -610,7 +681,8 @@ function switchView(tabId, viewId) {
 
 // ==================== GLOBAL JOB SEARCH & EXPLORER ====================
 
-async function loadJobs(refreshLive = false) {
+async function loadJobs(refreshLive = false, offsetOverride = 0) {
+  currentPageOffset = Math.max(0, offsetOverride || 0);
   const tbody = document.getElementById("jobs-table-body");
   tbody.innerHTML = `<tr><td colspan="8" class="loading-container"><div class="loader-spinner"></div><p style="margin-top: 10px;">Aggregating and ranking opportunities across global & Bangladesh sources...</p></td></tr>`;
 
@@ -623,6 +695,8 @@ async function loadJobs(refreshLive = false) {
   const exp = document.getElementById("input-experience").value;
   const visaOnly = document.getElementById("filter-visa-only") ? document.getElementById("filter-visa-only").checked : false;
   const freshness = document.getElementById("filter-freshness") ? document.getElementById("filter-freshness").value : "";
+
+  syncSearchParamsToUrl(query, country, workplace, sortBy);
 
   const params = new URLSearchParams();
   if (query) params.append("q", query);
@@ -656,10 +730,11 @@ async function loadJobs(refreshLive = false) {
       }
     }
   }
-  params.append("limit", "500");
+  params.append("limit", String(PAGE_SIZE));
+  params.append("offset", String(currentPageOffset));
 
   try {
-    const res = await fetch(`/api/global/search?${params.toString()}`);
+    const res = await apiFetch(`/api/global/search?${params.toString()}`);
     const data = await res.json();
     let results = data.results || [];
 
@@ -676,11 +751,13 @@ async function loadJobs(refreshLive = false) {
     }
 
     loadedJobs = results.map(r => r.job);
-    document.getElementById("total-jobs-count").textContent = results.length;
+    const totalMatches = data.total_matches !== undefined ? data.total_matches : results.length;
+    document.getElementById("total-jobs-count").textContent = `${results.length} / ${totalMatches}`;
     document.getElementById("current-scope-label").textContent = country === "Worldwide" ? "Worldwide & Bangladesh" : country;
 
     renderSourceStatus(data);
     renderJobsTable(results, data.search_diagnostics);
+    renderJobsPagination(results.length, totalMatches);
   } catch (err) {
     console.error("Error loading jobs:", err);
     document.getElementById("total-jobs-count").textContent = "0";
@@ -773,31 +850,36 @@ function renderJobsTable(results, diagnostics = null) {
       eligBadge = '<span class="badge-ineligible" title="' + escapeHtml(elig.reason) + '">⚠ Ineligible</span>';
     }
 
-    // Salary string with dual-currency display
+    // Salary string with dual-currency display (fully escaped)
     let salaryDisplay = `<span style="color: var(--text-muted);">Negotiable</span>`;
     if (job.salary.disclosed) {
+      const safeRawSal = escapeHtml(job.salary.raw_text);
       if (job.salary.currency === "USD") {
-        salaryDisplay = `<strong>${job.salary.raw_text}</strong><div style="font-size: 11px; color: #818cf8;">~${formatBDT(job.salary.salary_bdt_min)} BDT</div>`;
+        salaryDisplay = `<strong>${safeRawSal}</strong><div style="font-size: 11px; color: #818cf8;">~${formatBDT(job.salary.salary_bdt_min)} BDT/yr</div>`;
       } else if (job.salary.currency === "BDT") {
-        salaryDisplay = `<strong>${job.salary.raw_text}</strong><div style="font-size: 11px; color: #6ee7b7;">~$${formatUSD(job.salary.salary_usd_min)} USD</div>`;
+        salaryDisplay = `<strong>${safeRawSal}</strong><div style="font-size: 11px; color: #6ee7b7;">~$${formatUSD(job.salary.salary_usd_min)} USD/yr</div>`;
       } else {
-        salaryDisplay = `<strong>${job.salary.raw_text}</strong><div style="font-size: 11px; color: #818cf8;">~$${formatUSD(job.salary.salary_usd_min)} USD</div>`;
+        salaryDisplay = `<strong>${safeRawSal}</strong><div style="font-size: 11px; color: #818cf8;">~$${formatUSD(job.salary.salary_usd_min)} USD/yr</div>`;
       }
     }
 
-    // Provenance / source link
-    const sourceLabel = job.source_reliability === "official_career_page" ? `⭐ ${job.source} (Official)` : job.source;
+    // Provenance / source link & sample tag
+    const sourceLabel = job.source_reliability === "official_career_page" ? `⭐ ${escapeHtml(job.source)} (Official)` : escapeHtml(job.source);
+    const sampleBadge = job.is_sample ? `<span class="badge" style="background: rgba(245,158,11,0.2); color: #fcd34d; font-size: 10px; margin-left: 4px;">Sample listing</span>` : "";
+    const tierRaw = escapeHtml(job.company.tier || "Corporate");
+    const tierSlug = (job.company.tier || "corporate").toLowerCase().replace(/[^a-z]/g, "-");
+    const safeJobId = escapeHtml(job.id);
 
     return `
       <tr>
         <td>
-          <div class="job-title" style="cursor: pointer;" onclick="openApplyFlowModal('${job.id}')" title="Click to view application flow and details">${escapeHtml(job.title)}</div>
+          <div class="job-title" style="cursor: pointer;" onclick="openApplyFlowModal('${safeJobId}')" title="Click to view application flow and details">${escapeHtml(job.title)} ${sampleBadge}</div>
           <div class="job-skills">${(job.skills_required || []).slice(0, 4).map(s => `<span class="skill-tag">${escapeHtml(s)}</span>`).join("")}</div>
-          <div style="font-size: 10px; color: var(--text-muted); margin-top: 4px;">Source: ${sourceLabel}</div>
+          <div style="font-size: 10px; color: var(--text-muted); margin-top: 4px;">Source: ${sourceLabel} · ${escapeHtml(job.experience_level || "Unknown")}</div>
         </td>
         <td>
           <div class="company-name">${escapeHtml(job.company.name)}</div>
-          <span class="company-tier tier-${job.company.tier.toLowerCase().replace(/[^a-z]/g, '-')}">${job.company.tier}</span>
+          <span class="company-tier tier-${tierSlug}">${tierRaw}</span>
         </td>
         <td>
           <div>${escapeHtml(job.location || job.country)}</div>
@@ -812,18 +894,38 @@ function renderJobsTable(results, diagnostics = null) {
           <div class="score-pill">${Math.round(score.final_score * 100)}%</div>
         </td>
         <td>
-          <button type="button" class="apply-btn-direct" onclick="openApplyFlowModal('${job.id}')" title="Launch intelligent application assistant for ${escapeHtml(job.title)}">
+          <button type="button" class="apply-btn-direct" onclick="openApplyFlowModal('${safeJobId}')" title="Launch intelligent application assistant for ${escapeHtml(job.title)}">
             Apply Now ↗
           </button>
         </td>
         <td>
-          <button class="btn btn-secondary btn-sm" onclick="openTrackModal('${job.id}')">
+          <button class="btn btn-secondary btn-sm" onclick="openTrackModal('${safeJobId}')">
             📌 Track
           </button>
         </td>
       </tr>
     `;
   }).join("");
+}
+
+function renderJobsPagination(pageCount, totalMatches) {
+  const bar = document.getElementById("jobs-pagination-bar");
+  if (!bar) return;
+  if (!totalMatches || totalMatches <= PAGE_SIZE) {
+    bar.innerHTML = totalMatches ? `<span style="font-size: 12px; color: var(--text-muted);">Showing all ${totalMatches} matching openings</span>` : "";
+    return;
+  }
+  const start = currentPageOffset + 1;
+  const end = Math.min(totalMatches, currentPageOffset + pageCount);
+  const hasPrev = currentPageOffset > 0;
+  const hasNext = currentPageOffset + PAGE_SIZE < totalMatches;
+  bar.innerHTML = `
+    <span style="font-size: 12px; color: var(--text-secondary);">Showing <strong>${start}–${end}</strong> of <strong>${totalMatches}</strong> matching openings</span>
+    <div style="display: flex; gap: 8px;">
+      <button type="button" class="btn btn-secondary btn-sm" ${hasPrev ? "" : "disabled"} onclick="loadJobs(false, ${Math.max(0, currentPageOffset - PAGE_SIZE)})">← Previous</button>
+      <button type="button" class="btn btn-secondary btn-sm" ${hasNext ? "" : "disabled"} onclick="loadJobs(false, ${currentPageOffset + PAGE_SIZE})">Next →</button>
+    </div>
+  `;
 }
 
 function renderSourceStatus(data) {
@@ -867,9 +969,6 @@ function renderSourceStatus(data) {
   bar.innerHTML = chipsHtml;
 }
 
-  bar.innerHTML = chipsHtml;
-}
-
 function formatBDT(amount) {
   if (!amount) return "0";
   if (amount >= 10000000) return (amount / 10000000).toFixed(1) + " Cr";
@@ -887,11 +986,11 @@ function formatUSD(amount) {
 
 async function loadRemoteJobsView(region = "Worldwide") {
   const container = document.getElementById("remote-jobs-container");
-  container.innerHTML = `<div class="loading-container" style="grid-column: 1/-1;"><div class="loader-spinner"></div><p style="margin-top: 10px;">Loading verified ${region} remote positions...</p></div>`;
+  container.innerHTML = `<div class="loading-container" style="grid-column: 1/-1;"><div class="loader-spinner"></div><p style="margin-top: 10px;">Loading verified ${escapeHtml(region)} remote positions...</p></div>`;
 
   const candidateOrigin = document.getElementById("candidate-origin") ? document.getElementById("candidate-origin").value : "Bangladesh";
   try {
-    const res = await fetch(`/api/global/remote?region=${encodeURIComponent(region)}&candidate_origin=${encodeURIComponent(candidateOrigin)}`);
+    const res = await apiFetch(`/api/global/remote?region=${encodeURIComponent(region)}&candidate_origin=${encodeURIComponent(candidateOrigin)}`);
     const data = await res.json();
     const results = data.results || [];
 
@@ -909,15 +1008,16 @@ async function loadRemoteJobsView(region = "Worldwide") {
         <div>
           <div class="job-card-header">
             <div>
-              <div class="job-card-title" style="cursor: pointer;" onclick="openApplyFlowModal('${job.id}')" title="Click to view details & application flow">${escapeHtml(job.title)}</div>
-              <div class="job-card-company">${escapeHtml(job.company.name)} · <span style="color: var(--accent-indigo);">${job.source}</span></div>
+              <div class="job-card-title" style="cursor: pointer;" onclick="openApplyFlowModal('${escapeHtml(job.id)}')" title="Click to view details & application flow">${escapeHtml(job.title)}</div>
+              <div class="job-card-company">${escapeHtml(job.company.name)} · <span style="color: var(--accent-indigo);">${escapeHtml(job.source)}</span></div>
             </div>
             <div class="score-pill">${Math.round(score.final_score * 100)}%</div>
           </div>
           <div style="margin: 8px 0;">
             ${job.candidate_eligibility.is_eligible 
-              ? '<span class="badge-worldwide">🌍 Worldwide / ' + escapeHtml(job.candidate_eligibility.reason) + '</span>'
+              ? '<span class="badge-worldwide">🌍 ' + escapeHtml(job.remote_eligibility.policy) + ' · ' + escapeHtml(job.candidate_eligibility.reason) + '</span>'
               : '<span class="badge-ineligible">⚠ ' + escapeHtml(job.candidate_eligibility.reason) + '</span>'}
+            ${job.remote_eligibility && job.remote_eligibility.remote_evidence ? `<div style="font-size: 10.5px; color: var(--text-muted); margin-top: 4px;">Policy check: ${escapeHtml(job.remote_eligibility.remote_evidence)}</div>` : ''}
           </div>
           <div class="job-card-meta">
             ${(job.skills_required || []).map(s => `<span class="skill-tag">${escapeHtml(s)}</span>`).join("")}
@@ -925,10 +1025,10 @@ async function loadRemoteJobsView(region = "Worldwide") {
         </div>
         <div class="job-card-footer">
           <div>
-            <strong>${job.salary.raw_text}</strong>
+            <strong>${escapeHtml(job.salary.raw_text)}</strong>
             <div style="font-size: 11px; color: var(--text-muted);">${escapeHtml(job.location)}</div>
           </div>
-          <button type="button" class="apply-btn-direct" onclick="openApplyFlowModal('${job.id}')" title="Launch application assistant for ${escapeHtml(job.title)}">
+          <button type="button" class="apply-btn-direct" onclick="openApplyFlowModal('${escapeHtml(job.id)}')" title="Launch application assistant for ${escapeHtml(job.title)}">
             Apply Now ↗
           </button>
         </div>
@@ -1030,13 +1130,13 @@ async function loadRecommendedJobsView() {
   const origin = document.getElementById("candidate-origin") ? document.getElementById("candidate-origin").value : "Bangladesh";
 
   profileBar.innerHTML = `
-    <span class="skill-tag" style="background: var(--accent-indigo); color: #fff;">Origin: ${origin}</span>
-    <span class="skill-tag">Target Skills: ${skills}</span>
-    <span class="skill-tag">Experience: ${exp}y</span>
+    <span class="skill-tag" style="background: var(--accent-indigo); color: #fff;">Origin: ${escapeHtml(origin)}</span>
+    <span class="skill-tag">Target Skills: ${escapeHtml(skills)}</span>
+    <span class="skill-tag">Experience: ${escapeHtml(String(exp))}y</span>
   `;
 
   try {
-    const res = await fetch(`/api/global/recommendations?skills=${encodeURIComponent(skills)}&experience=${exp}&candidate_origin=${encodeURIComponent(origin)}`);
+    const res = await apiFetch(`/api/global/recommendations?skills=${encodeURIComponent(skills)}&experience=${exp}&candidate_origin=${encodeURIComponent(origin)}`);
     const data = await res.json();
     const results = data.results || [];
 
@@ -1054,13 +1154,13 @@ async function loadRecommendedJobsView() {
         <div>
           <div class="job-card-header">
             <div>
-              <div class="job-card-title" style="cursor: pointer;" onclick="openApplyFlowModal('${job.id}')" title="Click to view details & application flow">${escapeHtml(job.title)}</div>
+              <div class="job-card-title" style="cursor: pointer;" onclick="openApplyFlowModal('${escapeHtml(job.id)}')" title="Click to view details & application flow">${escapeHtml(job.title)}</div>
               <div class="job-card-company">${escapeHtml(job.company.name)} · <span>${escapeHtml(job.country)}</span></div>
             </div>
             <div class="score-pill">${Math.round(score.final_score * 100)}%</div>
           </div>
           <div style="font-size: 11px; color: #a5b4fc; margin: 6px 0;">
-            ${job.experience_level} · ${job.workplace_type} · ${job.employment_type}
+            ${escapeHtml(job.experience_level)} · ${escapeHtml(job.workplace_type)} · ${escapeHtml(job.employment_type)}
           </div>
           <div class="job-card-meta">
             ${(job.skills_required || []).map(s => `<span class="skill-tag">${escapeHtml(s)}</span>`).join("")}
@@ -1068,9 +1168,9 @@ async function loadRecommendedJobsView() {
         </div>
         <div class="job-card-footer">
           <div>
-            <strong>${job.salary.raw_text}</strong>
+            <strong>${escapeHtml(job.salary.raw_text)}</strong>
           </div>
-          <button type="button" class="apply-btn-direct" onclick="openApplyFlowModal('${job.id}')" title="Launch application assistant for ${escapeHtml(job.title)}">
+          <button type="button" class="apply-btn-direct" onclick="openApplyFlowModal('${escapeHtml(job.id)}')" title="Launch application assistant for ${escapeHtml(job.title)}">
             Apply Now ↗
           </button>
         </div>
@@ -1101,7 +1201,7 @@ async function loadTrackedJobsView() {
   });
 
   try {
-    const res = await fetch("/api/global/tracker");
+    const res = await apiFetch("/api/global/tracker");
     const data = await res.json();
     const tracked = data.tracked_jobs || [];
 
@@ -1121,19 +1221,32 @@ async function loadTrackedJobsView() {
       }
 
       itemsContainer.innerHTML = items.map(item => `
-        <div class="tracker-card" onclick="openTrackModal('${item.job_id}', '${escapeHtml(item.title || item.job_id)}', '${escapeHtml(item.company_name || '')}', ${item.score || 0})">
+        <div class="tracker-card" onclick="openTrackModal('${escapeHtml(item.job_id)}', '${escapeHtml(item.title || item.job_id)}', '${escapeHtml(item.company_name || '')}', ${Number(item.score) || 0})">
           <div class="tracker-card-title">${escapeHtml(item.title || item.job_id)}</div>
           <div class="tracker-card-company">${escapeHtml(item.company_name || '')} · ${escapeHtml(item.country || '')}</div>
           ${item.notes ? `<div style="font-size: 11px; color: var(--text-secondary); margin-bottom: 6px; font-style: italic;">"${escapeHtml(item.notes)}"</div>` : ''}
           <div class="tracker-card-footer">
-            <span>${item.updated_at ? item.updated_at.split('T')[0] : 'Recently'}</span>
-            <a href="${item.apply_url || '#'}" target="_blank" onclick="event.stopPropagation();" style="color: #818cf8; text-decoration: underline;">Link ↗</a>
+            <span>${escapeHtml(item.updated_at ? item.updated_at.split('T')[0] : 'Recently')}</span>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <a href="${safeUrl(item.apply_url)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" style="color: #818cf8; text-decoration: underline;">Link ↗</a>
+              <button type="button" class="btn btn-secondary btn-xs" onclick="event.stopPropagation(); deleteTrackedItem('${escapeHtml(item.job_id)}')" title="Remove from tracker">✕</button>
+            </div>
           </div>
         </div>
       `).join("");
     });
   } catch (err) {
     console.error("Error loading tracker:", err);
+  }
+}
+
+async function deleteTrackedItem(jobId) {
+  try {
+    await apiFetch(`/api/global/tracker/${encodeURIComponent(jobId)}`, { method: "DELETE" });
+    loadTrackedJobsCount();
+    loadTrackedJobsView();
+  } catch (err) {
+    console.error("Failed to delete tracked item:", err);
   }
 }
 
@@ -1152,7 +1265,7 @@ async function handleSaveTrackStage() {
   const notes = document.getElementById("track-modal-notes").value;
 
   try {
-    await fetch("/api/global/tracker", {
+    const res = await apiFetch("/api/global/tracker", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1163,11 +1276,15 @@ async function handleSaveTrackStage() {
         score: 0.85
       })
     });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody.detail || "Failed to save stage");
+    }
     document.getElementById("track-modal").classList.remove("show");
     loadTrackedJobsCount();
     loadTrackedJobsView();
   } catch (err) {
-    alert("Could not update job stage: " + err);
+    alert("Could not update job stage: " + err.message);
   }
 }
 
@@ -1250,7 +1367,8 @@ async function openApplyFlowModal(jobId) {
     let typeClass = "badge-primary";
     if (data.application_type === "EXTERNAL_ATS") typeClass = "badge-accent";
     if (data.application_type === "QUICK_APPLY") typeClass = "badge-success";
-    badgeContainer.innerHTML = `<span class="badge ${typeClass}">${data.application_type.replace(/_/g, " ")}: ${data.platform_name.toUpperCase()}</span>`;
+    badgeContainer.innerHTML = `<span class="badge ${typeClass}">${escapeHtml(data.application_type.replace(/_/g, " "))}: ${escapeHtml((data.platform_name || "").toUpperCase())}</span>`;
+    proceedBtn.href = safeUrl(data.canonical_url);
 
     // Alert Banner (Auth, CAPTCHA, or BDJobs exclusion notice)
     if (data.notice) {
@@ -1298,30 +1416,43 @@ async function loadAlertsView() {
   container.innerHTML = `<div class="loading-container" style="grid-column: 1/-1;"><div class="loader-spinner"></div><p style="margin-top: 10px;">Loading your active alerts...</p></div>`;
 
   try {
-    const res = await fetch("/api/global/alerts");
+    const res = await apiFetch("/api/global/alerts");
     const data = await res.json();
     const alerts = data.alerts || [];
 
     document.getElementById("alerts-count").textContent = alerts.length;
 
     if (!alerts.length) {
-      container.innerHTML = `<div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); padding: 40px;">No alerts created yet. Create one above to receive instant notifications.</div>`;
+      container.innerHTML = `<div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); padding: 40px;">No alerts created yet. Create one above to save search criteria.</div>`;
       return;
     }
 
     container.innerHTML = alerts.map(a => `
       <div class="alert-card">
-        <div class="alert-card-title">${escapeHtml(a.title)}</div>
+        <div class="alert-card-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <span>${escapeHtml(a.title)}</span>
+          ${a.id ? `<button type="button" class="btn btn-secondary btn-xs" onclick="deleteAlertItem(${Number(a.id)})" title="Delete subscription">✕</button>` : ''}
+        </div>
         <div class="alert-card-criteria">
           <div><strong>Keywords:</strong> ${escapeHtml(a.query || 'Any')}</div>
           <div><strong>Country Scope:</strong> ${escapeHtml(a.country || 'Worldwide')}</div>
           <div><strong>Remote Preference:</strong> ${a.remote_only ? 'Remote Only' : 'All Modes'}</div>
-          <div><strong>Status:</strong> <span style="color: #6ee7b7;">● Active Monitoring</span></div>
+          <div><strong>Status:</strong> <span style="color: ${a.is_active === false ? '#94a3b8' : '#6ee7b7'};">${a.is_active === false ? '⏸ Paused' : '● Saved Subscription'}</span></div>
         </div>
       </div>
     `).join("");
   } catch (err) {
     container.innerHTML = `<div style="grid-column: 1/-1; color: var(--accent-rose); text-align: center;">Failed to load alerts.</div>`;
+  }
+}
+
+async function deleteAlertItem(subId) {
+  try {
+    await apiFetch(`/api/global/alerts/${encodeURIComponent(subId)}`, { method: "DELETE" });
+    loadAlertsView();
+    loadAlertsCount();
+  } catch (err) {
+    console.error("Failed to delete alert:", err);
   }
 }
 
@@ -1335,7 +1466,7 @@ async function handleCreateAlert() {
 
   const title = `Alert: ${query} (${country})`;
   try {
-    await fetch("/api/global/alerts", {
+    await apiFetch("/api/global/alerts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1564,7 +1695,7 @@ function selectCategory(catId, catName) {
 
 async function loadTrackedJobsCount() {
   try {
-    const res = await fetch("/api/global/tracker");
+    const res = await apiFetch("/api/global/tracker");
     const data = await res.json();
     document.getElementById("tracker-count").textContent = (data.tracked_jobs || []).length;
   } catch (e) {}
@@ -1572,7 +1703,7 @@ async function loadTrackedJobsCount() {
 
 async function loadAlertsCount() {
   try {
-    const res = await fetch("/api/global/alerts");
+    const res = await apiFetch("/api/global/alerts");
     const data = await res.json();
     document.getElementById("alerts-count").textContent = (data.alerts || []).length;
   } catch (e) {}
@@ -1590,7 +1721,7 @@ async function handleLinkedInSubmit() {
   const endpoint = platform === "facebook" ? "/api/ingest/facebook" : "/api/ingest/linkedin";
 
   try {
-    const res = await fetch(endpoint, {
+    const res = await apiFetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1646,8 +1777,13 @@ function exportToCSV() {
 }
 
 function escapeHtml(str) {
-  if (!str) return "";
-  return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  if (str === null || str === undefined) return "";
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 async function loadCompaniesView() {
@@ -1696,7 +1832,7 @@ async function loadCompaniesView() {
           </div>
         </div>
         <div style="display: flex; gap: 8px; border-top: 1px solid var(--border-subtle); padding-top: 12px;">
-          <a href="${c.careers_url && c.careers_url !== 'not verified' ? c.careers_url : c.website}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" style="flex: 1; text-align: center; text-decoration: none;">
+          <a href="${safeUrl(c.careers_url && c.careers_url !== 'not verified' ? c.careers_url : c.website)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" style="flex: 1; text-align: center; text-decoration: none;">
             Official Careers ↗
           </a>
           <button class="btn btn-secondary btn-sm company-search-btn" data-company="${escapeHtml(c.name)}" style="flex: 1;">
@@ -1717,7 +1853,7 @@ async function loadCompaniesView() {
       container._hasClickDelegate = true;
     }
   } catch (err) {
-    container.innerHTML = `<div class="error-box" style="grid-column: 1 / -1;">Error loading companies: ${err.message}</div>`;
+    container.innerHTML = `<div class="error-box" style="grid-column: 1 / -1;">Error loading companies: ${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -1800,7 +1936,7 @@ function renderSourceHealthTable(categoryFilter = "ALL") {
     else if (s.status === "PARTIAL") badgeClass = "status-badge-partial";
     else if (s.status === "ERROR") badgeClass = "status-badge-error";
 
-    const lastSuccessTime = s.last_success ? new Date(s.last_success).toLocaleTimeString() : '<span style="color: var(--text-muted);">-</span>';
+    const lastSuccessTime = s.last_success ? escapeHtml(new Date(s.last_success).toLocaleString()) : '<span style="color: var(--text-muted);">-</span>';
     const httpCode = s.http_status ? `<span class="badge" style="background: rgba(255,255,255,0.06); font-family: monospace;">${s.http_status}</span>` : '<span style="color: var(--text-muted);">-</span>';
     const errorMsg = s.last_error ? `<span style="color: #fb7185; font-size: 11px;">${escapeHtml(s.last_error)}</span>` : (s.status === "ACTIVE" ? '<span style="color: #34d399; font-size: 11px;">✓ Operational & verified</span>' : '<span style="color: var(--text-muted); font-size: 11px;">No live API adapter registered</span>');
 
@@ -1835,6 +1971,9 @@ function renderSourceHealthTable(categoryFilter = "ALL") {
 }
 
 async function triggerIngestionPipeline() {
+  const adminKey = window.prompt("Enter Admin Key (X-Admin-Key) to trigger live ingestion:");
+  if (!adminKey) return;
+
   const btn = document.getElementById("btn-trigger-pipeline");
   const banner = document.getElementById("pipeline-status-banner");
   if (btn) btn.disabled = true;
@@ -1847,14 +1986,18 @@ async function triggerIngestionPipeline() {
   }
 
   try {
-    const res = await fetch("/api/ingest/run?limit=50&workers=8", { method: "POST" });
+    const res = await fetch("/api/ingest/run?limit=50&workers=8", {
+      method: "POST",
+      headers: { "X-Admin-Key": adminKey }
+    });
     const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Unauthorized or ingestion error");
     const sum = data.summary || {};
     if (banner) {
       banner.style.background = "rgba(16, 185, 129, 0.15)";
       banner.style.border = "1px solid rgba(16, 185, 129, 0.4)";
       banner.style.color = "#6ee7b7";
-      banner.innerHTML = `✓ Ingestion completed: Harvested <strong>${sum.total_raw_jobs || 0}</strong> raw jobs across <strong>${sum.sources_active || 0}</strong> active sources, removed <strong>${sum.duplicates_removed || 0}</strong> duplicates in <strong>${sum.elapsed_seconds || 0}s</strong>.`;
+      banner.innerHTML = `✓ Ingestion completed: Harvested <strong>${Number(sum.total_raw_jobs || 0)}</strong> raw jobs across <strong>${Number(sum.sources_active || 0)}</strong> active sources, removed <strong>${Number(sum.duplicates_removed || 0)}</strong> duplicates in <strong>${Number(sum.elapsed_seconds || 0)}s</strong>.`;
     }
     await loadSourceHealthView();
     await loadJobs();

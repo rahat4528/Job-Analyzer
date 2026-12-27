@@ -4,7 +4,7 @@ import uuid
 from typing import Optional, Dict
 from datetime import datetime, timezone, timedelta
 from core.models import NormalizedJob, CompanyInfo
-from core.normalizer import parse_salary, parse_experience, classify_company_tier
+from core.normalizer import parse_salary, parse_experience, classify_company_tier, classify_experience_level
 
 def parse_pasted_linkedin_text(text: str, target_category_id: int = 8, category_name: str = "IT/Telecommunication") -> Optional[NormalizedJob]:
     """
@@ -29,20 +29,23 @@ def parse_pasted_linkedin_text(text: str, target_category_id: int = 8, category_
             comp_name = company_raw.get('name', 'Company on LinkedIn') if isinstance(company_raw, dict) else str(company_raw)
             desc = data.get('description', '')
             
+            exp_info = parse_experience(desc)
             return NormalizedJob(
                 id=f"linkedin-{uuid.uuid4().hex[:8]}",
                 source="LinkedIn",
                 title=title,
-                company=CompanyInfo(name=comp_name, tier=classify_company_tier(comp_name), verified=True),
+                company=CompanyInfo(name=comp_name, tier=classify_company_tier(comp_name), verified=False),
                 category_id=target_category_id,
                 category_name=category_name,
                 location=data.get('jobLocation', {}).get('address', {}).get('addressLocality', 'Dhaka, Bangladesh') if isinstance(data.get('jobLocation'), dict) else "Bangladesh",
                 publish_date=datetime.now(timezone.utc),
                 deadline=datetime.now(timezone.utc) + timedelta(days=21),
-                experience=parse_experience(desc),
+                experience=exp_info,
+                experience_level=classify_experience_level(exp_info, title, desc),
                 salary=parse_salary(desc),
                 job_context=desc[:1000],
-                apply_url="https://www.linkedin.com/jobs/"
+                apply_url="https://www.linkedin.com/jobs/",
+                is_user_submitted=True
             )
         except Exception:
             pass
@@ -78,6 +81,7 @@ def parse_pasted_linkedin_text(text: str, target_category_id: int = 8, category_
         if m:
             pub_date = pub_date - timedelta(days=int(m.group(1)) * 7)
 
+    exp_info = parse_experience(body_text)
     return NormalizedJob(
         id=f"linkedin-{uuid.uuid4().hex[:8]}",
         source="LinkedIn",
@@ -85,17 +89,19 @@ def parse_pasted_linkedin_text(text: str, target_category_id: int = 8, category_
         company=CompanyInfo(
             name=company_name,
             tier=classify_company_tier(company_name),
-            verified=True
+            verified=False
         ),
         category_id=target_category_id,
         category_name=category_name,
         location=location,
         publish_date=pub_date,
         deadline=pub_date + timedelta(days=21),
-        experience=parse_experience(body_text),
+        experience=exp_info,
+        experience_level=classify_experience_level(exp_info, title, body_text),
         salary=parse_salary(body_text),
         job_type="FullTime",
         vacancies=1,
         job_context=body_text[:1200],
-        apply_url="https://www.linkedin.com/jobs/"
+        apply_url="https://www.linkedin.com/jobs/",
+        is_user_submitted=True
     )

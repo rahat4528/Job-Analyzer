@@ -80,7 +80,7 @@ ai-job-market-analytics/
 ├── core/                               # Existing matching & scoring modules
 ├── ingestion/                          # Multi-source job aggregators & connectors
 ├── static/                             # Frontend UI assets (index.html, styles.css, app.js)
-├── tests/                              # Automated test suite (45 unit tests)
+├── tests/                              # Automated test suite (111+ unit/integration tests + live tests)
 └── app.py                              # FastAPI web server and REST API
 ```
 
@@ -99,7 +99,7 @@ This project strictly utilizes **real-world, verified open-data datasets**; no s
 
 ## 🛠️ Data Cleaning & Normalization Pipeline
 
-The automated ETL pipeline in [`src/cleaner.py`](file:///c:/project%2003/job%202/src/cleaner.py) executes nine documented transformations:
+The automated ETL pipeline in [`src/cleaner.py`](src/cleaner.py) executes nine documented transformations:
 
 1. **Multi-Attribute Deduplication**: Identified and eliminated exact and near-duplicate requisitions using a composite hash on `(company_name, job_title, job_location, job_posted_date)`.
 2. **Missing-Value Analysis**: Handled missing fields through principled strategies; undisclosed compensation was segregated to prevent artificial skewing, while missing workplace tags were inferred from title indicators (`Remote`, `WFH`, `Telecommute`).
@@ -153,7 +153,7 @@ Compensation demonstrates a steep, consistent multiplier across seniority levels
 
 ## 🗄️ Relational Database & SQL Queries
 
-The database architecture is defined in [`sql/schema.sql`](file:///c:/project%2003/job%202/sql/schema.sql) and implemented in SQLite at `data/ai_market_analytics.db`. The complete query suite in [`sql/job_market_queries.sql`](file:///c:/project%2003/job%202/sql/job_market_queries.sql) contains 10 production SQL queries:
+The database architecture is defined in [`sql/schema.sql`](sql/schema.sql) and implemented in SQLite at `data/ai_market_analytics.db`. The complete query suite in [`sql/job_market_queries.sql`](sql/job_market_queries.sql) contains 10 production SQL queries:
 
 ```sql
 -- Query 1: Most Demanded Job Titles (Volume, Market Share, and Remote Rate)
@@ -187,14 +187,14 @@ GROUP BY experience_level
 ORDER BY mean_salary_usd ASC;
 ```
 
-All 10 queries were programmatically validated with a 100% pass rate via [`src/db_loader.py`](file:///c:/project%2003/job%202/src/db_loader.py).
+All 10 queries were programmatically validated with a 100% pass rate via [`src/db_loader.py`](src/db_loader.py).
 
 ---
 
 ## 📈 Power BI Dashboard Architecture
 
-Located in [`powerbi/`](file:///c:/project%2003/job%202/powerbi/), the Power BI solution includes:
-* **`dashboard.pbix`**: Power BI Desktop template archive.
+Located in [`powerbi/`](powerbi/), the Power BI solution includes:
+* **`dashboard.pbix`**: Power BI Desktop starter template shell.
 * **`DAX_Measures.dax`**: 18 production DAX formulas implementing KPIs, percentage penetrations, and dynamic cross-filters.
 * **`powerbi_dashboard_guide.md`**: Step-by-step 5-page dashboard blueprint:
   1. **Page 1: Executive Overview** (Total Jobs, Companies, Locations, Remote %, Avg Salary).
@@ -254,9 +254,14 @@ python -m venv venv
 # On Linux/macOS:
 source venv/bin/activate
 
-# Install dependencies
-pip install -r requirements.txt
+# Install runtime + dev/test dependencies
+pip install -r requirements-dev.txt
 ```
+
+### 2. Environment Variables (Optional / Production)
+* `JOB_ANALYZER_ADMIN_KEY`: Required in `X-Admin-Key` header to trigger `POST /api/ingest/run`.
+* `JOB_ANALYZER_CORS_ORIGINS`: Comma-separated allowlist for CORS origins.
+* `ENABLE_DEMO_DATA=1`: Enable synthesized demo listings (otherwise gated behind `?demo=true`).
 
 ### 2. Execute Data Pipeline & Regenerate Visualizations
 
@@ -288,7 +293,11 @@ Open your browser and navigate to: **`http://127.0.0.1:8000`**
 ### 4. Run Automated Test Suite
 
 ```bash
-pytest tests/ -v
+# Default hermetic suite (excludes live external network tests)
+pytest -v
+
+# Run live network tests explicitly
+pytest -m live -v
 ```
 
 ---
@@ -297,13 +306,13 @@ pytest tests/ -v
 
 - [x] **0. Built on existing project**: Retained all existing functionality, database structures, search features, and deployed live site.
 - [x] **1. Technology**: Python (Pandas, NumPy, Matplotlib, Seaborn), SQL, Power BI, Jupyter Notebook, VS Code, Git.
-- [x] **2. Real Dataset**: 34,979 real job postings (Luke Barousse) + 71,913 verified salary benchmarks (`ai-jobs.net`). No fabricated statistics.
+- [x] **2. Real Dataset**: 34,979 real job postings (Luke Barousse, 2023) + 71,913 verified salary benchmarks (`ai-jobs.net`, 2020–2025). No fabricated statistics.
 - [x] **3. Data Cleaning**: Complete pipeline performing deduplication, title standardization, experience parsing, remote classification, and skill extraction.
 - [x] **4. Job-Title Analysis**: Analyzed demand by role, location, experience, and remote ratio.
 - [x] **5. Skills Analysis**: Top skills, role penetration heatmap, skill co-occurrence pairs.
 - [x] **6. Salary Analysis**: Distribution curve, seniority multipliers, role medians, documented USD and BDT currency conversions.
-- [x] **7. SQL**: 10 production SQL queries in [`sql/job_market_queries.sql`](file:///c:/project%2003/job%202/sql/job_market_queries.sql) validated against relational database.
-- [x] **8. Power BI Dashboard**: Template `.pbix`, 18 DAX measures, Star Schema model, and multi-page blueprint.
+- [x] **7. SQL**: 10 production SQL queries in [`sql/job_market_queries.sql`](sql/job_market_queries.sql) validated against relational database.
+- [x] **8. Power BI Dashboard**: Starter `.pbix` template shell, 18 DAX measures, Star Schema model, CSV export, and multi-page blueprint.
 - [x] **9. Final Insights**: Explicit empirical answers to all 6 core research questions documented in README and live dashboard.
 - [x] **10. GitHub Directory Structure**: Matched exact specified folder architecture.
 - [x] **11. Live Site Working**: Live application at `https://job-analyzer-s3wi.onrender.com` updated with new AI Market Analytics tab and `/healthz` verified healthy.
