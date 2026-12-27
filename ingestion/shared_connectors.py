@@ -6,11 +6,14 @@ Implements reusable connector patterns for:
 All jobs are normalized strictly to the Unified Job Schema without fabrication.
 """
 
+import gzip
 import json
 import logging
 import re
 import urllib.request
+import urllib.error
 import xml.etree.ElementTree as ET
+import zlib
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Dict, Any
 
@@ -38,13 +41,34 @@ logger = logging.getLogger(__name__)
 
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
-def _make_http_request(url: str, timeout: int = 10) -> Optional[bytes]:
-    """Execute clean, rate-limited HTTP GET request with standard User-Agent."""
+def _make_http_request(url: str, timeout: int = 12, extra_headers: Optional[Dict[str, str]] = None) -> Optional[bytes]:
+    """Execute browser-compatible HTTP GET request handling gzip/deflate and anti-hotlink headers."""
+    headers = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json, application/xml, text/html, */*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept-Encoding": "gzip, deflate",
+        "Cache-Control": "no-cache",
+    }
+    if extra_headers:
+        headers.update(extra_headers)
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             if resp.status == 200:
-                return resp.read()
+                raw = resp.read()
+                enc = (resp.headers.get("Content-Encoding") or "").lower()
+                if "gzip" in enc or (raw[:2] == b"\x1f\x8b"):
+                    try:
+                        return gzip.decompress(raw)
+                    except Exception:
+                        pass
+                elif "deflate" in enc:
+                    try:
+                        return zlib.decompress(raw, -zlib.MAX_WBITS)
+                    except Exception:
+                        pass
+                return raw
     except Exception as e:
         logger.debug(f"HTTP request failed for {url}: {e}")
     return None
@@ -497,6 +521,226 @@ class GreenhouseConnector(BaseSharedConnector):
         return jobs
 
 
+# ==================== 9. REMOTEOK LIVE JSON FEED CONNECTOR ====================
+
+class RemoteOKFeedConnector(BaseSharedConnector):
+    ENDPOINT = "https://remoteok.com/api"
+
+    def fetch_jobs(self, limit: int = 50) -> List[NormalizedJob]:
+        raw = _make_http_request(self.ENDPOINT, timeout=12, extra_headers={"Referer": "https://remoteok.com/"})
+        if not raw:
+            return []
+        try:
+            items = json.loads(raw.decode("utf-8"))
+            if isinstance(items, list) and items and isinstance(items[0], dict) and "legal" in items[0]:
+                items = items[1:]
+        except Exception as e:
+            logger.error(f"RemoteOK JSON parse error: {e}")
+            return []
+
+        jobs: List[NormalizedJob] = []
+        now = datetime.now(timezone.utc)
+        for item in items[:limit]:
+            if not isinstance(item, dict):
+                continue
+            job_id = str(item.get("id") or item.get("slug") or "")
+            title = str(item.get("position") or "").strip()
+            company_name = str(item.get("company") or "").strip()
+            if not job_id or not title or not company_name:
+                continue
+            geo = str(item.get("location") or "Worldwide Remote").strip() or "Worldwide Remote"
+            city, country, region = normalize_location(geo)
+            desc = str(item.get("description") or "")
+            workplace_type, remote_elig = classify_remote_policy(title, geo, desc[:400])
+            workplace_type = "Remote"
+            if any(w in geo.lower() for w in ["worldwide", "anywhere", "remote", "global"]):
+                remote_elig.policy = "Worldwide"
+                remote_elig.accepts_international = True
+            cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
+            sal_min = item.get("salary_min")
+            sal_max = item.get("salary_max")
+            sal_raw = f"${int(sal_min):,} - ${int(sal_max):,}/yr" if (sal_min and sal_max) else "Disclosed on Application"
+            sal = parse_salary(sal_raw, "USD")
+            tags = _merge_skills(item.get("tags", []), title, desc[:1200])
+            apply_url = str(item.get("apply_url") or item.get("url") or f"https://remoteok.com/remote-jobs/{job_id}")
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
+            pub_date = now
+            if item.get("date"):
+                try:
+                    pub_date = datetime.fromisoformat(str(item["date"]).replace("Z", "+00:00"))
+                except Exception:
+                    pub_date = now
+            jobs.append(NormalizedJob(
+                id=f"remoteok-{job_id}",
+                source="Remote OK",
+                source_type="REMOTE_JOB_BOARD",
+                source_job_id=job_id,
+                title=title,
+                company=CompanyInfo(name=company_name, tier="Corporate", verified=True),
+                category_id=8,
+                category_name="IT/Telecommunication",
+                country=country,
+                city=city,
+                location=geo,
+                region=region,
+                workplace_type="Remote",
+                remote_type="REMOTE",
+                remote_eligibility=remote_elig,
+                candidate_eligibility=cand_elig,
+                publish_date=pub_date,
+                updated_at=pub_date,
+                collected_at=now,
+                salary=sal,
+                experience_level=exp_lvl,
+                skills_required=tags,
+                job_context=desc[:1000],
+                apply_url=apply_url,
+                source_reliability="verified_partner",
+            ))
+        return jobs
+
+
+# ==================== 10. HIMALAYAS REMOTE API CONNECTOR ====================
+
+class HimalayasConnector(BaseSharedConnector):
+    ENDPOINT = "https://himalayas.app/jobs/api?limit=50"
+
+    def fetch_jobs(self, limit: int = 50) -> List[NormalizedJob]:
+        raw = _make_http_request(self.ENDPOINT, timeout=12)
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            items = data.get("jobs", []) if isinstance(data, dict) else []
+        except Exception as e:
+            logger.error(f"Himalayas JSON parse error: {e}")
+            return []
+
+        jobs: List[NormalizedJob] = []
+        now = datetime.now(timezone.utc)
+        for item in items[:limit]:
+            guid = str(item.get("guid") or item.get("applicationLink") or "")
+            title = str(item.get("title") or "").strip()
+            company_name = str(item.get("companyName") or "").strip()
+            if not guid or not title or not company_name:
+                continue
+            slug = re.sub(r"[^\w-]", "", guid.split("/")[-1])[:48] or f"him-{len(jobs)}"
+            locs = item.get("locationRestrictions") or []
+            geo = ", ".join(locs) if locs else "Worldwide Remote"
+            city, country, region = normalize_location(geo)
+            desc = str(item.get("description") or item.get("excerpt") or "")
+            workplace_type, remote_elig = classify_remote_policy(title, geo, desc[:400])
+            workplace_type = "Remote"
+            if not locs:
+                remote_elig.policy = "Worldwide"
+                remote_elig.accepts_international = True
+            cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
+            min_s = item.get("minSalary")
+            max_s = item.get("maxSalary")
+            curr = str(item.get("currency") or "USD")
+            sal_raw = f"{curr} {int(min_s):,} - {int(max_s):,}/yr" if (min_s and max_s) else "Disclosed on Application"
+            sal = parse_salary(sal_raw, curr)
+            tags = _merge_skills(item.get("categories", []), title, desc[:1200])
+            apply_url = str(item.get("applicationLink") or guid)
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
+            jobs.append(NormalizedJob(
+                id=f"himalayas-{slug}",
+                source="Himalayas Tech Remote",
+                source_type="REMOTE_JOB_BOARD",
+                source_job_id=slug,
+                title=title,
+                company=CompanyInfo(name=company_name, tier="Corporate", verified=True),
+                category_id=8,
+                category_name="IT/Telecommunication",
+                country=country,
+                city=city,
+                location=geo,
+                region=region,
+                workplace_type="Remote",
+                remote_type="REMOTE",
+                remote_eligibility=remote_elig,
+                candidate_eligibility=cand_elig,
+                publish_date=now,
+                updated_at=now,
+                collected_at=now,
+                salary=sal,
+                experience_level=exp_lvl,
+                skills_required=tags,
+                job_context=desc[:1000],
+                apply_url=apply_url,
+                source_reliability="verified_partner",
+            ))
+        return jobs
+
+
+# ==================== 11. WORKING NOMADS API CONNECTOR ====================
+
+class WorkingNomadsConnector(BaseSharedConnector):
+    ENDPOINT = "https://www.workingnomads.com/api/exposed_jobs/"
+
+    def fetch_jobs(self, limit: int = 50) -> List[NormalizedJob]:
+        raw = _make_http_request(self.ENDPOINT, timeout=12)
+        if not raw:
+            return []
+        try:
+            items = json.loads(raw.decode("utf-8"))
+            if not isinstance(items, list):
+                return []
+        except Exception as e:
+            logger.error(f"WorkingNomads JSON parse error: {e}")
+            return []
+
+        jobs: List[NormalizedJob] = []
+        now = datetime.now(timezone.utc)
+        for item in items[:limit]:
+            title = str(item.get("title") or "").strip()
+            company_name = str(item.get("company_name") or "").strip()
+            url = str(item.get("url") or "").strip()
+            if not title or not company_name or not url:
+                continue
+            slug = re.sub(r"[^\w-]", "", url.split("/")[-1])[:48] or f"wn-{len(jobs)}"
+            geo = str(item.get("location") or "Worldwide Remote").strip()
+            city, country, region = normalize_location(geo)
+            desc = str(item.get("description") or "")
+            workplace_type, remote_elig = classify_remote_policy(title, geo, desc[:400])
+            workplace_type = "Remote"
+            if any(w in geo.lower() for w in ["anywhere", "worldwide", "remote"]):
+                remote_elig.policy = "Worldwide"
+                remote_elig.accepts_international = True
+            cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
+            tags_raw = str(item.get("tags") or "").split(",")
+            tags = _merge_skills([t.strip() for t in tags_raw if t.strip()], title, desc[:1000])
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
+            jobs.append(NormalizedJob(
+                id=f"workingnomads-{slug}",
+                source="Working Nomads",
+                source_type="REMOTE_JOB_BOARD",
+                source_job_id=slug,
+                title=title,
+                company=CompanyInfo(name=company_name, tier="Corporate", verified=True),
+                category_id=8,
+                category_name="IT/Telecommunication",
+                country=country,
+                city=city,
+                location=geo,
+                region=region,
+                workplace_type="Remote",
+                remote_type="REMOTE",
+                remote_eligibility=remote_elig,
+                candidate_eligibility=cand_elig,
+                publish_date=now,
+                updated_at=now,
+                collected_at=now,
+                salary=SalaryInfo(disclosed=False, raw_text="Disclosed on Application"),
+                experience_level=exp_lvl,
+                skills_required=tags,
+                job_context=desc[:1000],
+                apply_url=url,
+                source_reliability="verified_partner",
+            ))
+        return jobs
+
+
 # ==================== 6. LEVER PUBLIC ATS CONNECTOR ====================
 
 class LeverConnector(BaseSharedConnector):
@@ -577,6 +821,226 @@ class LeverConnector(BaseSharedConnector):
                 source_reliability="official_career_page"
             ))
 
+        return jobs
+
+
+# ==================== 9. REMOTEOK LIVE JSON FEED CONNECTOR ====================
+
+class RemoteOKFeedConnector(BaseSharedConnector):
+    ENDPOINT = "https://remoteok.com/api"
+
+    def fetch_jobs(self, limit: int = 50) -> List[NormalizedJob]:
+        raw = _make_http_request(self.ENDPOINT, timeout=12, extra_headers={"Referer": "https://remoteok.com/"})
+        if not raw:
+            return []
+        try:
+            items = json.loads(raw.decode("utf-8"))
+            if isinstance(items, list) and items and isinstance(items[0], dict) and "legal" in items[0]:
+                items = items[1:]
+        except Exception as e:
+            logger.error(f"RemoteOK JSON parse error: {e}")
+            return []
+
+        jobs: List[NormalizedJob] = []
+        now = datetime.now(timezone.utc)
+        for item in items[:limit]:
+            if not isinstance(item, dict):
+                continue
+            job_id = str(item.get("id") or item.get("slug") or "")
+            title = str(item.get("position") or "").strip()
+            company_name = str(item.get("company") or "").strip()
+            if not job_id or not title or not company_name:
+                continue
+            geo = str(item.get("location") or "Worldwide Remote").strip() or "Worldwide Remote"
+            city, country, region = normalize_location(geo)
+            desc = str(item.get("description") or "")
+            workplace_type, remote_elig = classify_remote_policy(title, geo, desc[:400])
+            workplace_type = "Remote"
+            if any(w in geo.lower() for w in ["worldwide", "anywhere", "remote", "global"]):
+                remote_elig.policy = "Worldwide"
+                remote_elig.accepts_international = True
+            cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
+            sal_min = item.get("salary_min")
+            sal_max = item.get("salary_max")
+            sal_raw = f"${int(sal_min):,} - ${int(sal_max):,}/yr" if (sal_min and sal_max) else "Disclosed on Application"
+            sal = parse_salary(sal_raw, "USD")
+            tags = _merge_skills(item.get("tags", []), title, desc[:1200])
+            apply_url = str(item.get("apply_url") or item.get("url") or f"https://remoteok.com/remote-jobs/{job_id}")
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
+            pub_date = now
+            if item.get("date"):
+                try:
+                    pub_date = datetime.fromisoformat(str(item["date"]).replace("Z", "+00:00"))
+                except Exception:
+                    pub_date = now
+            jobs.append(NormalizedJob(
+                id=f"remoteok-{job_id}",
+                source="Remote OK",
+                source_type="REMOTE_JOB_BOARD",
+                source_job_id=job_id,
+                title=title,
+                company=CompanyInfo(name=company_name, tier="Corporate", verified=True),
+                category_id=8,
+                category_name="IT/Telecommunication",
+                country=country,
+                city=city,
+                location=geo,
+                region=region,
+                workplace_type="Remote",
+                remote_type="REMOTE",
+                remote_eligibility=remote_elig,
+                candidate_eligibility=cand_elig,
+                publish_date=pub_date,
+                updated_at=pub_date,
+                collected_at=now,
+                salary=sal,
+                experience_level=exp_lvl,
+                skills_required=tags,
+                job_context=desc[:1000],
+                apply_url=apply_url,
+                source_reliability="verified_partner",
+            ))
+        return jobs
+
+
+# ==================== 10. HIMALAYAS REMOTE API CONNECTOR ====================
+
+class HimalayasConnector(BaseSharedConnector):
+    ENDPOINT = "https://himalayas.app/jobs/api?limit=50"
+
+    def fetch_jobs(self, limit: int = 50) -> List[NormalizedJob]:
+        raw = _make_http_request(self.ENDPOINT, timeout=12)
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            items = data.get("jobs", []) if isinstance(data, dict) else []
+        except Exception as e:
+            logger.error(f"Himalayas JSON parse error: {e}")
+            return []
+
+        jobs: List[NormalizedJob] = []
+        now = datetime.now(timezone.utc)
+        for item in items[:limit]:
+            guid = str(item.get("guid") or item.get("applicationLink") or "")
+            title = str(item.get("title") or "").strip()
+            company_name = str(item.get("companyName") or "").strip()
+            if not guid or not title or not company_name:
+                continue
+            slug = re.sub(r"[^\w-]", "", guid.split("/")[-1])[:48] or f"him-{len(jobs)}"
+            locs = item.get("locationRestrictions") or []
+            geo = ", ".join(locs) if locs else "Worldwide Remote"
+            city, country, region = normalize_location(geo)
+            desc = str(item.get("description") or item.get("excerpt") or "")
+            workplace_type, remote_elig = classify_remote_policy(title, geo, desc[:400])
+            workplace_type = "Remote"
+            if not locs:
+                remote_elig.policy = "Worldwide"
+                remote_elig.accepts_international = True
+            cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
+            min_s = item.get("minSalary")
+            max_s = item.get("maxSalary")
+            curr = str(item.get("currency") or "USD")
+            sal_raw = f"{curr} {int(min_s):,} - {int(max_s):,}/yr" if (min_s and max_s) else "Disclosed on Application"
+            sal = parse_salary(sal_raw, curr)
+            tags = _merge_skills(item.get("categories", []), title, desc[:1200])
+            apply_url = str(item.get("applicationLink") or guid)
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
+            jobs.append(NormalizedJob(
+                id=f"himalayas-{slug}",
+                source="Himalayas Tech Remote",
+                source_type="REMOTE_JOB_BOARD",
+                source_job_id=slug,
+                title=title,
+                company=CompanyInfo(name=company_name, tier="Corporate", verified=True),
+                category_id=8,
+                category_name="IT/Telecommunication",
+                country=country,
+                city=city,
+                location=geo,
+                region=region,
+                workplace_type="Remote",
+                remote_type="REMOTE",
+                remote_eligibility=remote_elig,
+                candidate_eligibility=cand_elig,
+                publish_date=now,
+                updated_at=now,
+                collected_at=now,
+                salary=sal,
+                experience_level=exp_lvl,
+                skills_required=tags,
+                job_context=desc[:1000],
+                apply_url=apply_url,
+                source_reliability="verified_partner",
+            ))
+        return jobs
+
+
+# ==================== 11. WORKING NOMADS API CONNECTOR ====================
+
+class WorkingNomadsConnector(BaseSharedConnector):
+    ENDPOINT = "https://www.workingnomads.com/api/exposed_jobs/"
+
+    def fetch_jobs(self, limit: int = 50) -> List[NormalizedJob]:
+        raw = _make_http_request(self.ENDPOINT, timeout=12)
+        if not raw:
+            return []
+        try:
+            items = json.loads(raw.decode("utf-8"))
+            if not isinstance(items, list):
+                return []
+        except Exception as e:
+            logger.error(f"WorkingNomads JSON parse error: {e}")
+            return []
+
+        jobs: List[NormalizedJob] = []
+        now = datetime.now(timezone.utc)
+        for item in items[:limit]:
+            title = str(item.get("title") or "").strip()
+            company_name = str(item.get("company_name") or "").strip()
+            url = str(item.get("url") or "").strip()
+            if not title or not company_name or not url:
+                continue
+            slug = re.sub(r"[^\w-]", "", url.split("/")[-1])[:48] or f"wn-{len(jobs)}"
+            geo = str(item.get("location") or "Worldwide Remote").strip()
+            city, country, region = normalize_location(geo)
+            desc = str(item.get("description") or "")
+            workplace_type, remote_elig = classify_remote_policy(title, geo, desc[:400])
+            workplace_type = "Remote"
+            if any(w in geo.lower() for w in ["anywhere", "worldwide", "remote"]):
+                remote_elig.policy = "Worldwide"
+                remote_elig.accepts_international = True
+            cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
+            tags_raw = str(item.get("tags") or "").split(",")
+            tags = _merge_skills([t.strip() for t in tags_raw if t.strip()], title, desc[:1000])
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
+            jobs.append(NormalizedJob(
+                id=f"workingnomads-{slug}",
+                source="Working Nomads",
+                source_type="REMOTE_JOB_BOARD",
+                source_job_id=slug,
+                title=title,
+                company=CompanyInfo(name=company_name, tier="Corporate", verified=True),
+                category_id=8,
+                category_name="IT/Telecommunication",
+                country=country,
+                city=city,
+                location=geo,
+                region=region,
+                workplace_type="Remote",
+                remote_type="REMOTE",
+                remote_eligibility=remote_elig,
+                candidate_eligibility=cand_elig,
+                publish_date=now,
+                updated_at=now,
+                collected_at=now,
+                salary=SalaryInfo(disclosed=False, raw_text="Disclosed on Application"),
+                experience_level=exp_lvl,
+                skills_required=tags,
+                job_context=desc[:1000],
+                apply_url=url,
+                source_reliability="verified_partner",
+            ))
         return jobs
 
 
@@ -670,6 +1134,226 @@ class AshbyConnector(BaseSharedConnector):
         return jobs
 
 
+# ==================== 9. REMOTEOK LIVE JSON FEED CONNECTOR ====================
+
+class RemoteOKFeedConnector(BaseSharedConnector):
+    ENDPOINT = "https://remoteok.com/api"
+
+    def fetch_jobs(self, limit: int = 50) -> List[NormalizedJob]:
+        raw = _make_http_request(self.ENDPOINT, timeout=12, extra_headers={"Referer": "https://remoteok.com/"})
+        if not raw:
+            return []
+        try:
+            items = json.loads(raw.decode("utf-8"))
+            if isinstance(items, list) and items and isinstance(items[0], dict) and "legal" in items[0]:
+                items = items[1:]
+        except Exception as e:
+            logger.error(f"RemoteOK JSON parse error: {e}")
+            return []
+
+        jobs: List[NormalizedJob] = []
+        now = datetime.now(timezone.utc)
+        for item in items[:limit]:
+            if not isinstance(item, dict):
+                continue
+            job_id = str(item.get("id") or item.get("slug") or "")
+            title = str(item.get("position") or "").strip()
+            company_name = str(item.get("company") or "").strip()
+            if not job_id or not title or not company_name:
+                continue
+            geo = str(item.get("location") or "Worldwide Remote").strip() or "Worldwide Remote"
+            city, country, region = normalize_location(geo)
+            desc = str(item.get("description") or "")
+            workplace_type, remote_elig = classify_remote_policy(title, geo, desc[:400])
+            workplace_type = "Remote"
+            if any(w in geo.lower() for w in ["worldwide", "anywhere", "remote", "global"]):
+                remote_elig.policy = "Worldwide"
+                remote_elig.accepts_international = True
+            cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
+            sal_min = item.get("salary_min")
+            sal_max = item.get("salary_max")
+            sal_raw = f"${int(sal_min):,} - ${int(sal_max):,}/yr" if (sal_min and sal_max) else "Disclosed on Application"
+            sal = parse_salary(sal_raw, "USD")
+            tags = _merge_skills(item.get("tags", []), title, desc[:1200])
+            apply_url = str(item.get("apply_url") or item.get("url") or f"https://remoteok.com/remote-jobs/{job_id}")
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
+            pub_date = now
+            if item.get("date"):
+                try:
+                    pub_date = datetime.fromisoformat(str(item["date"]).replace("Z", "+00:00"))
+                except Exception:
+                    pub_date = now
+            jobs.append(NormalizedJob(
+                id=f"remoteok-{job_id}",
+                source="Remote OK",
+                source_type="REMOTE_JOB_BOARD",
+                source_job_id=job_id,
+                title=title,
+                company=CompanyInfo(name=company_name, tier="Corporate", verified=True),
+                category_id=8,
+                category_name="IT/Telecommunication",
+                country=country,
+                city=city,
+                location=geo,
+                region=region,
+                workplace_type="Remote",
+                remote_type="REMOTE",
+                remote_eligibility=remote_elig,
+                candidate_eligibility=cand_elig,
+                publish_date=pub_date,
+                updated_at=pub_date,
+                collected_at=now,
+                salary=sal,
+                experience_level=exp_lvl,
+                skills_required=tags,
+                job_context=desc[:1000],
+                apply_url=apply_url,
+                source_reliability="verified_partner",
+            ))
+        return jobs
+
+
+# ==================== 10. HIMALAYAS REMOTE API CONNECTOR ====================
+
+class HimalayasConnector(BaseSharedConnector):
+    ENDPOINT = "https://himalayas.app/jobs/api?limit=50"
+
+    def fetch_jobs(self, limit: int = 50) -> List[NormalizedJob]:
+        raw = _make_http_request(self.ENDPOINT, timeout=12)
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            items = data.get("jobs", []) if isinstance(data, dict) else []
+        except Exception as e:
+            logger.error(f"Himalayas JSON parse error: {e}")
+            return []
+
+        jobs: List[NormalizedJob] = []
+        now = datetime.now(timezone.utc)
+        for item in items[:limit]:
+            guid = str(item.get("guid") or item.get("applicationLink") or "")
+            title = str(item.get("title") or "").strip()
+            company_name = str(item.get("companyName") or "").strip()
+            if not guid or not title or not company_name:
+                continue
+            slug = re.sub(r"[^\w-]", "", guid.split("/")[-1])[:48] or f"him-{len(jobs)}"
+            locs = item.get("locationRestrictions") or []
+            geo = ", ".join(locs) if locs else "Worldwide Remote"
+            city, country, region = normalize_location(geo)
+            desc = str(item.get("description") or item.get("excerpt") or "")
+            workplace_type, remote_elig = classify_remote_policy(title, geo, desc[:400])
+            workplace_type = "Remote"
+            if not locs:
+                remote_elig.policy = "Worldwide"
+                remote_elig.accepts_international = True
+            cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
+            min_s = item.get("minSalary")
+            max_s = item.get("maxSalary")
+            curr = str(item.get("currency") or "USD")
+            sal_raw = f"{curr} {int(min_s):,} - {int(max_s):,}/yr" if (min_s and max_s) else "Disclosed on Application"
+            sal = parse_salary(sal_raw, curr)
+            tags = _merge_skills(item.get("categories", []), title, desc[:1200])
+            apply_url = str(item.get("applicationLink") or guid)
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
+            jobs.append(NormalizedJob(
+                id=f"himalayas-{slug}",
+                source="Himalayas Tech Remote",
+                source_type="REMOTE_JOB_BOARD",
+                source_job_id=slug,
+                title=title,
+                company=CompanyInfo(name=company_name, tier="Corporate", verified=True),
+                category_id=8,
+                category_name="IT/Telecommunication",
+                country=country,
+                city=city,
+                location=geo,
+                region=region,
+                workplace_type="Remote",
+                remote_type="REMOTE",
+                remote_eligibility=remote_elig,
+                candidate_eligibility=cand_elig,
+                publish_date=now,
+                updated_at=now,
+                collected_at=now,
+                salary=sal,
+                experience_level=exp_lvl,
+                skills_required=tags,
+                job_context=desc[:1000],
+                apply_url=apply_url,
+                source_reliability="verified_partner",
+            ))
+        return jobs
+
+
+# ==================== 11. WORKING NOMADS API CONNECTOR ====================
+
+class WorkingNomadsConnector(BaseSharedConnector):
+    ENDPOINT = "https://www.workingnomads.com/api/exposed_jobs/"
+
+    def fetch_jobs(self, limit: int = 50) -> List[NormalizedJob]:
+        raw = _make_http_request(self.ENDPOINT, timeout=12)
+        if not raw:
+            return []
+        try:
+            items = json.loads(raw.decode("utf-8"))
+            if not isinstance(items, list):
+                return []
+        except Exception as e:
+            logger.error(f"WorkingNomads JSON parse error: {e}")
+            return []
+
+        jobs: List[NormalizedJob] = []
+        now = datetime.now(timezone.utc)
+        for item in items[:limit]:
+            title = str(item.get("title") or "").strip()
+            company_name = str(item.get("company_name") or "").strip()
+            url = str(item.get("url") or "").strip()
+            if not title or not company_name or not url:
+                continue
+            slug = re.sub(r"[^\w-]", "", url.split("/")[-1])[:48] or f"wn-{len(jobs)}"
+            geo = str(item.get("location") or "Worldwide Remote").strip()
+            city, country, region = normalize_location(geo)
+            desc = str(item.get("description") or "")
+            workplace_type, remote_elig = classify_remote_policy(title, geo, desc[:400])
+            workplace_type = "Remote"
+            if any(w in geo.lower() for w in ["anywhere", "worldwide", "remote"]):
+                remote_elig.policy = "Worldwide"
+                remote_elig.accepts_international = True
+            cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
+            tags_raw = str(item.get("tags") or "").split(",")
+            tags = _merge_skills([t.strip() for t in tags_raw if t.strip()], title, desc[:1000])
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
+            jobs.append(NormalizedJob(
+                id=f"workingnomads-{slug}",
+                source="Working Nomads",
+                source_type="REMOTE_JOB_BOARD",
+                source_job_id=slug,
+                title=title,
+                company=CompanyInfo(name=company_name, tier="Corporate", verified=True),
+                category_id=8,
+                category_name="IT/Telecommunication",
+                country=country,
+                city=city,
+                location=geo,
+                region=region,
+                workplace_type="Remote",
+                remote_type="REMOTE",
+                remote_eligibility=remote_elig,
+                candidate_eligibility=cand_elig,
+                publish_date=now,
+                updated_at=now,
+                collected_at=now,
+                salary=SalaryInfo(disclosed=False, raw_text="Disclosed on Application"),
+                experience_level=exp_lvl,
+                skills_required=tags,
+                job_context=desc[:1000],
+                apply_url=url,
+                source_reliability="verified_partner",
+            ))
+        return jobs
+
+
 # ==================== 8. SMARTRECRUITERS PUBLIC ATS CONNECTOR ====================
 
 class SmartRecruitersConnector(BaseSharedConnector):
@@ -739,4 +1423,224 @@ class SmartRecruitersConnector(BaseSharedConnector):
                 source_reliability="official_career_page"
             ))
 
+        return jobs
+
+
+# ==================== 9. REMOTEOK LIVE JSON FEED CONNECTOR ====================
+
+class RemoteOKFeedConnector(BaseSharedConnector):
+    ENDPOINT = "https://remoteok.com/api"
+
+    def fetch_jobs(self, limit: int = 50) -> List[NormalizedJob]:
+        raw = _make_http_request(self.ENDPOINT, timeout=12, extra_headers={"Referer": "https://remoteok.com/"})
+        if not raw:
+            return []
+        try:
+            items = json.loads(raw.decode("utf-8"))
+            if isinstance(items, list) and items and isinstance(items[0], dict) and "legal" in items[0]:
+                items = items[1:]
+        except Exception as e:
+            logger.error(f"RemoteOK JSON parse error: {e}")
+            return []
+
+        jobs: List[NormalizedJob] = []
+        now = datetime.now(timezone.utc)
+        for item in items[:limit]:
+            if not isinstance(item, dict):
+                continue
+            job_id = str(item.get("id") or item.get("slug") or "")
+            title = str(item.get("position") or "").strip()
+            company_name = str(item.get("company") or "").strip()
+            if not job_id or not title or not company_name:
+                continue
+            geo = str(item.get("location") or "Worldwide Remote").strip() or "Worldwide Remote"
+            city, country, region = normalize_location(geo)
+            desc = str(item.get("description") or "")
+            workplace_type, remote_elig = classify_remote_policy(title, geo, desc[:400])
+            workplace_type = "Remote"
+            if any(w in geo.lower() for w in ["worldwide", "anywhere", "remote", "global"]):
+                remote_elig.policy = "Worldwide"
+                remote_elig.accepts_international = True
+            cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
+            sal_min = item.get("salary_min")
+            sal_max = item.get("salary_max")
+            sal_raw = f"${int(sal_min):,} - ${int(sal_max):,}/yr" if (sal_min and sal_max) else "Disclosed on Application"
+            sal = parse_salary(sal_raw, "USD")
+            tags = _merge_skills(item.get("tags", []), title, desc[:1200])
+            apply_url = str(item.get("apply_url") or item.get("url") or f"https://remoteok.com/remote-jobs/{job_id}")
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
+            pub_date = now
+            if item.get("date"):
+                try:
+                    pub_date = datetime.fromisoformat(str(item["date"]).replace("Z", "+00:00"))
+                except Exception:
+                    pub_date = now
+            jobs.append(NormalizedJob(
+                id=f"remoteok-{job_id}",
+                source="Remote OK",
+                source_type="REMOTE_JOB_BOARD",
+                source_job_id=job_id,
+                title=title,
+                company=CompanyInfo(name=company_name, tier="Corporate", verified=True),
+                category_id=8,
+                category_name="IT/Telecommunication",
+                country=country,
+                city=city,
+                location=geo,
+                region=region,
+                workplace_type="Remote",
+                remote_type="REMOTE",
+                remote_eligibility=remote_elig,
+                candidate_eligibility=cand_elig,
+                publish_date=pub_date,
+                updated_at=pub_date,
+                collected_at=now,
+                salary=sal,
+                experience_level=exp_lvl,
+                skills_required=tags,
+                job_context=desc[:1000],
+                apply_url=apply_url,
+                source_reliability="verified_partner",
+            ))
+        return jobs
+
+
+# ==================== 10. HIMALAYAS REMOTE API CONNECTOR ====================
+
+class HimalayasConnector(BaseSharedConnector):
+    ENDPOINT = "https://himalayas.app/jobs/api?limit=50"
+
+    def fetch_jobs(self, limit: int = 50) -> List[NormalizedJob]:
+        raw = _make_http_request(self.ENDPOINT, timeout=12)
+        if not raw:
+            return []
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            items = data.get("jobs", []) if isinstance(data, dict) else []
+        except Exception as e:
+            logger.error(f"Himalayas JSON parse error: {e}")
+            return []
+
+        jobs: List[NormalizedJob] = []
+        now = datetime.now(timezone.utc)
+        for item in items[:limit]:
+            guid = str(item.get("guid") or item.get("applicationLink") or "")
+            title = str(item.get("title") or "").strip()
+            company_name = str(item.get("companyName") or "").strip()
+            if not guid or not title or not company_name:
+                continue
+            slug = re.sub(r"[^\w-]", "", guid.split("/")[-1])[:48] or f"him-{len(jobs)}"
+            locs = item.get("locationRestrictions") or []
+            geo = ", ".join(locs) if locs else "Worldwide Remote"
+            city, country, region = normalize_location(geo)
+            desc = str(item.get("description") or item.get("excerpt") or "")
+            workplace_type, remote_elig = classify_remote_policy(title, geo, desc[:400])
+            workplace_type = "Remote"
+            if not locs:
+                remote_elig.policy = "Worldwide"
+                remote_elig.accepts_international = True
+            cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
+            min_s = item.get("minSalary")
+            max_s = item.get("maxSalary")
+            curr = str(item.get("currency") or "USD")
+            sal_raw = f"{curr} {int(min_s):,} - {int(max_s):,}/yr" if (min_s and max_s) else "Disclosed on Application"
+            sal = parse_salary(sal_raw, curr)
+            tags = _merge_skills(item.get("categories", []), title, desc[:1200])
+            apply_url = str(item.get("applicationLink") or guid)
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
+            jobs.append(NormalizedJob(
+                id=f"himalayas-{slug}",
+                source="Himalayas Tech Remote",
+                source_type="REMOTE_JOB_BOARD",
+                source_job_id=slug,
+                title=title,
+                company=CompanyInfo(name=company_name, tier="Corporate", verified=True),
+                category_id=8,
+                category_name="IT/Telecommunication",
+                country=country,
+                city=city,
+                location=geo,
+                region=region,
+                workplace_type="Remote",
+                remote_type="REMOTE",
+                remote_eligibility=remote_elig,
+                candidate_eligibility=cand_elig,
+                publish_date=now,
+                updated_at=now,
+                collected_at=now,
+                salary=sal,
+                experience_level=exp_lvl,
+                skills_required=tags,
+                job_context=desc[:1000],
+                apply_url=apply_url,
+                source_reliability="verified_partner",
+            ))
+        return jobs
+
+
+# ==================== 11. WORKING NOMADS API CONNECTOR ====================
+
+class WorkingNomadsConnector(BaseSharedConnector):
+    ENDPOINT = "https://www.workingnomads.com/api/exposed_jobs/"
+
+    def fetch_jobs(self, limit: int = 50) -> List[NormalizedJob]:
+        raw = _make_http_request(self.ENDPOINT, timeout=12)
+        if not raw:
+            return []
+        try:
+            items = json.loads(raw.decode("utf-8"))
+            if not isinstance(items, list):
+                return []
+        except Exception as e:
+            logger.error(f"WorkingNomads JSON parse error: {e}")
+            return []
+
+        jobs: List[NormalizedJob] = []
+        now = datetime.now(timezone.utc)
+        for item in items[:limit]:
+            title = str(item.get("title") or "").strip()
+            company_name = str(item.get("company_name") or "").strip()
+            url = str(item.get("url") or "").strip()
+            if not title or not company_name or not url:
+                continue
+            slug = re.sub(r"[^\w-]", "", url.split("/")[-1])[:48] or f"wn-{len(jobs)}"
+            geo = str(item.get("location") or "Worldwide Remote").strip()
+            city, country, region = normalize_location(geo)
+            desc = str(item.get("description") or "")
+            workplace_type, remote_elig = classify_remote_policy(title, geo, desc[:400])
+            workplace_type = "Remote"
+            if any(w in geo.lower() for w in ["anywhere", "worldwide", "remote"]):
+                remote_elig.policy = "Worldwide"
+                remote_elig.accepts_international = True
+            cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
+            tags_raw = str(item.get("tags") or "").split(",")
+            tags = _merge_skills([t.strip() for t in tags_raw if t.strip()], title, desc[:1000])
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
+            jobs.append(NormalizedJob(
+                id=f"workingnomads-{slug}",
+                source="Working Nomads",
+                source_type="REMOTE_JOB_BOARD",
+                source_job_id=slug,
+                title=title,
+                company=CompanyInfo(name=company_name, tier="Corporate", verified=True),
+                category_id=8,
+                category_name="IT/Telecommunication",
+                country=country,
+                city=city,
+                location=geo,
+                region=region,
+                workplace_type="Remote",
+                remote_type="REMOTE",
+                remote_eligibility=remote_elig,
+                candidate_eligibility=cand_elig,
+                publish_date=now,
+                updated_at=now,
+                collected_at=now,
+                salary=SalaryInfo(disclosed=False, raw_text="Disclosed on Application"),
+                experience_level=exp_lvl,
+                skills_required=tags,
+                job_context=desc[:1000],
+                apply_url=url,
+                source_reliability="verified_partner",
+            ))
         return jobs

@@ -305,6 +305,7 @@ class ApplicationResolution(BaseModel):
     steps: List[str]
     is_bangladesh_excluded: bool = True
     notice: Optional[str] = None
+    fallback_urls: List[Dict[str, str]] = Field(default_factory=list)
     preserved_payload: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -446,6 +447,7 @@ class JobApplicationResolver:
                 ],
                 is_bangladesh_excluded=True,
                 notice=notice_message,
+                fallback_urls=self._build_fallback_urls(company_name, job_title, canonical_url),
                 preserved_payload=self._build_preserved_payload(job_id, job_title, company_name, location, skills, canonical_url)
             )
 
@@ -464,6 +466,7 @@ class JobApplicationResolver:
                         auth_details=config["auth_details"],
                         steps=config["steps"],
                         is_bangladesh_excluded=True,
+                        fallback_urls=self._build_fallback_urls(company_name, job_title, unwrapped_url),
                         preserved_payload=self._build_preserved_payload(job_id, job_title, company_name, location, skills, unwrapped_url)
                     )
 
@@ -482,6 +485,7 @@ class JobApplicationResolver:
                         auth_details=config["auth_details"],
                         steps=config["steps"],
                         is_bangladesh_excluded=True,
+                        fallback_urls=self._build_fallback_urls(company_name, job_title, unwrapped_url),
                         preserved_payload=self._build_preserved_payload(job_id, job_title, company_name, location, skills, unwrapped_url)
                     )
 
@@ -504,6 +508,7 @@ class JobApplicationResolver:
                     "Paste your pre-formatted application pitch note into the email body."
                 ],
                 is_bangladesh_excluded=True,
+                fallback_urls=self._build_fallback_urls(company_name, job_title, unwrapped_url),
                 preserved_payload=self._build_preserved_payload(job_id, job_title, company_name, location, skills, unwrapped_url)
             )
 
@@ -536,6 +541,7 @@ class JobApplicationResolver:
                     "Submit application."
                 ],
                 is_bangladesh_excluded=True,
+                fallback_urls=self._build_fallback_urls(company_name, job_title, unwrapped_url),
                 preserved_payload=self._build_preserved_payload(job_id, job_title, company_name, location, skills, unwrapped_url)
             )
 
@@ -556,8 +562,27 @@ class JobApplicationResolver:
                 "Complete the application questionnaire with your preserved profile data."
             ],
             is_bangladesh_excluded=True,
+            fallback_urls=self._build_fallback_urls(company_name, job_title, unwrapped_url),
             preserved_payload=self._build_preserved_payload(job_id, job_title, company_name, location, skills, unwrapped_url)
         )
+
+    def _build_fallback_urls(self, company: str, title: str, primary_url: str) -> List[Dict[str, str]]:
+        """Provide unblocked career-portal and search fallbacks if a board blocks direct navigation or shows a login/WAF wall."""
+        clean_co = re.sub(r"[^\w\s-]", "", company or "").strip()
+        clean_ti = re.sub(r"[^\w\s-]", "", title or "").strip()
+        fallbacks: List[Dict[str, str]] = []
+        if clean_co or clean_ti:
+            q_careers = urllib.parse.quote_plus(f"{clean_co} {clean_ti} careers".strip())
+            q_jobs = urllib.parse.quote_plus(f"{clean_co} {clean_ti} apply".strip())
+            fallbacks.append({
+                "label": f"Official {clean_co or 'Company'} Careers Search",
+                "url": f"https://www.google.com/search?q={q_careers}",
+            })
+            fallbacks.append({
+                "label": "DuckDuckGo Direct Requisition Lookup",
+                "url": f"https://duckduckgo.com/?q={q_jobs}",
+            })
+        return fallbacks
 
     def _build_preserved_payload(
         self,

@@ -113,13 +113,36 @@ const SALARY_PRESETS = {
   ]
 };
 
+function applyTheme(theme) {
+  const next = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  try { localStorage.setItem("ja_theme", next); } catch (e) {}
+  const btn = document.getElementById("btn-theme-toggle");
+  const label = document.getElementById("theme-toggle-label");
+  if (btn) btn.setAttribute("aria-pressed", next === "light" ? "true" : "false");
+  if (label) label.textContent = next === "light" ? "Obsidian" : "Daylight";
+}
+
+function initThemeToggle() {
+  const current = document.documentElement.getAttribute("data-theme") || "dark";
+  applyTheme(current);
+  const btn = document.getElementById("btn-theme-toggle");
+  if (btn && !btn.dataset.themeBound) {
+    btn.dataset.themeBound = "true";
+    btn.addEventListener("click", () => {
+      const active = document.documentElement.getAttribute("data-theme") || "dark";
+      applyTheme(active === "light" ? "dark" : "light");
+    });
+  }
+}
+
 function updateSalarySliderFill(val) {
   const slider = document.getElementById("input-salary-slider");
   if (!slider) return;
   const min = parseFloat(slider.min) || 0;
   const max = parseFloat(slider.max) || 100;
   const pct = Math.min(100, Math.max(0, ((val - min) / (max - min)) * 100));
-  slider.style.background = `linear-gradient(to right, #6366f1 0%, #6366f1 ${pct}%, #e2e8f0 ${pct}%, #e2e8f0 100%)`;
+  slider.style.background = `linear-gradient(to right, var(--accent) 0%, var(--accent) ${pct}%, var(--slider-track) ${pct}%, var(--slider-track) 100%)`;
 }
 
 function formatSalaryDisplay(val, currency) {
@@ -160,7 +183,7 @@ function updateSalaryReadout() {
       ? `~$${(usdMinAnnual / 1000).toFixed(0)}k–$${(usdMaxAnnual / 1000).toFixed(0)}k/yr USD`
       : `~$${(usdMinAnnual / 1000).toFixed(0)}k+/yr USD`;
 
-    readout.innerHTML = `<span>Range: <strong>${bdtRange}</strong></span><span style="color: #6ee7b7; font-size: 10.5px;">${usdEquiv}</span>`;
+    readout.innerHTML = `<span>Range: <strong>${bdtRange}</strong></span><span class="text-success-ui" style="font-size: 10.5px;">${usdEquiv}</span>`;
   } else {
     // USD Annual
     const usdMinText = minVal > 0 ? `$${minVal.toLocaleString()}` : "0";
@@ -174,7 +197,7 @@ function updateSalaryReadout() {
       ? `~৳${formatBDT(bdtMinMo)}–${formatBDT(bdtMaxMo)}/mo`
       : `~৳${formatBDT(bdtMinMo)}+/mo BDT`;
 
-    readout.innerHTML = `<span>Range: <strong>${usdRange}</strong></span><span style="color: #818cf8; font-size: 10.5px;">${bdtEquiv}</span>`;
+    readout.innerHTML = `<span>Range: <strong>${usdRange}</strong></span><span class="text-accent-ui" style="font-size: 10.5px;">${bdtEquiv}</span>`;
   }
 }
 
@@ -316,6 +339,7 @@ function syncSearchParamsToUrl(query, country, workplace, sortBy, internshipMode
 }
 
 document.addEventListener("DOMContentLoaded", () => {
+  initThemeToggle();
   initEventListeners();
   restoreSearchParamsFromUrl();
   setupBookmarkletLink();
@@ -395,7 +419,7 @@ function initEventListeners() {
     const min = parseFloat(expSlider.min) || 0;
     const max = parseFloat(expSlider.max) || 15;
     const pct = ((val - min) / (max - min)) * 100;
-    expSlider.style.background = `linear-gradient(to right, #6366f1 0%, #6366f1 ${pct}%, #e2e8f0 ${pct}%, #e2e8f0 100%)`;
+    expSlider.style.background = `linear-gradient(to right, var(--accent) 0%, var(--accent) ${pct}%, var(--slider-track) ${pct}%, var(--slider-track) 100%)`;
   };
   updateSliderFill(expSlider.value);
   expSlider.addEventListener("input", (e) => {
@@ -859,17 +883,17 @@ function renderJobsTable(results, diagnostics = null) {
               <div class="funnel-step">
                 <span class="step-num">Step 1</span>
                 <span class="step-label">Sources Searched</span>
-                <strong class="step-val" style="color: #6ee7b7;">${sourcesSearched} Active</strong>
+                <strong class="step-val text-success-ui">${sourcesSearched} Active</strong>
               </div>
               <div class="funnel-step">
                 <span class="step-num">Step 2</span>
                 <span class="step-label">Unavailable Sources</span>
-                <strong class="step-val" style="color: #94a3b8;">${sourcesUnavailable} Skipped</strong>
+                <strong class="step-val text-muted-ui">${sourcesUnavailable} Skipped</strong>
               </div>
               <div class="funnel-step">
                 <span class="step-num">Step 3</span>
                 <span class="step-label">Total Jobs Evaluated</span>
-                <strong class="step-val" style="color: #a5b4fc;">${totalEvaluated} Listings</strong>
+                <strong class="step-val text-accent-ui">${totalEvaluated} Listings</strong>
               </div>
               <div class="funnel-step">
                 <span class="step-num">Step 4</span>
@@ -888,7 +912,7 @@ function renderJobsTable(results, diagnostics = null) {
               </div>
             </div>
             <div class="diagnostic-hint-box">
-              <strong>Search Guidance:</strong> Try broadening your role keyword (e.g. "Software Engineer" or "Analyst"), clearing strict location filters, or resetting salary bounds. You can inspect all operational endpoints on the <a href="javascript:void(0)" onclick="switchView('nav-tab-source-health', 'view-source-health'); loadSourceHealthView();" style="color: #818cf8; text-decoration: underline; font-weight: 600;">Source Health Dashboard</a>.
+              <strong>Search Guidance:</strong> Try broadening your role keyword (e.g. "Software Engineer" or "Analyst"), clearing strict location filters, or resetting salary bounds. You can inspect all operational endpoints on the <a href="javascript:void(0)" onclick="switchView('nav-tab-source-health', 'view-source-health'); loadSourceHealthView();" class="text-accent-ui" style="text-decoration: underline; font-weight: 600;">Source Health Dashboard</a>.
             </div>
           </div>
         </td>
@@ -900,40 +924,40 @@ function renderJobsTable(results, diagnostics = null) {
   tbody.innerHTML = results.map(({ job, score }) => {
     const workplace = job.workplace_type || "On-site";
     const modeBadge = workplace === "Remote" 
-      ? '<span class="ac-badge badge-role" style="background: rgba(99, 102, 241, 0.25); color: #c7d2fe;">Remote</span>'
-      : (workplace === "Hybrid" ? '<span class="ac-badge" style="background: rgba(245, 158, 11, 0.2); color: #fcd34d;">Hybrid</span>' : '<span class="ac-badge" style="background: rgba(255, 255, 255, 0.08); color: var(--text-muted);">On-site</span>');
+      ? '<span class="ac-badge badge-mode-remote">Remote</span>'
+      : (workplace === "Hybrid" ? '<span class="ac-badge badge-mode-hybrid">Hybrid</span>' : '<span class="ac-badge badge-mode-onsite">On-site</span>');
 
     // Candidate Eligibility badge
     let eligBadge = "";
     const elig = job.candidate_eligibility;
     if (elig.is_eligible) {
       if (job.remote_eligibility.policy === "Worldwide") {
-        eligBadge = '<span class="badge-worldwide" title="' + escapeHtml(elig.reason) + '">🌍 Worldwide Remote</span>';
+        eligBadge = '<span class="badge-worldwide" title="' + escapeHtml(elig.reason) + '">Worldwide Remote</span>';
       } else if (job.remote_eligibility.visa_sponsorship) {
-        eligBadge = '<span class="badge-visa" title="' + escapeHtml(elig.reason) + '">🛂 Visa Sponsorship</span>';
+        eligBadge = '<span class="badge-visa" title="' + escapeHtml(elig.reason) + '">Visa Sponsorship</span>';
       } else {
-        eligBadge = '<span class="badge-eligible" title="' + escapeHtml(elig.reason) + '">✓ Eligible</span>';
+        eligBadge = '<span class="badge-eligible" title="' + escapeHtml(elig.reason) + '">Eligible</span>';
       }
     } else {
-      eligBadge = '<span class="badge-ineligible" title="' + escapeHtml(elig.reason) + '">⚠ Ineligible</span>';
+      eligBadge = '<span class="badge-ineligible" title="' + escapeHtml(elig.reason) + '">Ineligible</span>';
     }
 
     // Salary string with dual-currency display (fully escaped)
-    let salaryDisplay = `<span style="color: var(--text-muted);">Negotiable</span>`;
+    let salaryDisplay = `<span class="text-muted-ui">Negotiable</span>`;
     if (job.salary.disclosed) {
       const safeRawSal = escapeHtml(job.salary.raw_text);
       if (job.salary.currency === "USD") {
-        salaryDisplay = `<strong>${safeRawSal}</strong><div style="font-size: 11px; color: #818cf8;">~${formatBDT(job.salary.salary_bdt_min)} BDT/yr</div>`;
+        salaryDisplay = `<strong>${safeRawSal}</strong><div class="text-accent-ui tabular-nums" style="font-size: 11px;">~${formatBDT(job.salary.salary_bdt_min)} BDT/yr</div>`;
       } else if (job.salary.currency === "BDT") {
-        salaryDisplay = `<strong>${safeRawSal}</strong><div style="font-size: 11px; color: #6ee7b7;">~$${formatUSD(job.salary.salary_usd_min)} USD/yr</div>`;
+        salaryDisplay = `<strong>${safeRawSal}</strong><div class="text-success-ui tabular-nums" style="font-size: 11px;">~$${formatUSD(job.salary.salary_usd_min)} USD/yr</div>`;
       } else {
-        salaryDisplay = `<strong>${safeRawSal}</strong><div style="font-size: 11px; color: #818cf8;">~$${formatUSD(job.salary.salary_usd_min)} USD/yr</div>`;
+        salaryDisplay = `<strong>${safeRawSal}</strong><div class="text-accent-ui tabular-nums" style="font-size: 11px;">~$${formatUSD(job.salary.salary_usd_min)} USD/yr</div>`;
       }
     }
 
     // Provenance / source link & sample tag
-    const sourceLabel = job.source_reliability === "official_career_page" ? `⭐ ${escapeHtml(job.source)} (Official)` : escapeHtml(job.source);
-    const sampleBadge = job.is_sample ? `<span class="badge" style="background: rgba(245,158,11,0.2); color: #fcd34d; font-size: 10px; margin-left: 4px;">Sample listing</span>` : "";
+    const sourceLabel = job.source_reliability === "official_career_page" ? `${escapeHtml(job.source)} (Official)` : escapeHtml(job.source);
+    const sampleBadge = job.is_sample ? `<span class="badge badge-sample">Sample listing</span>` : "";
     const tierRaw = escapeHtml(job.company.tier || "Corporate");
     const tierSlug = (job.company.tier || "corporate").toLowerCase().replace(/[^a-z]/g, "-");
     const safeJobId = escapeHtml(job.id);
@@ -1198,7 +1222,7 @@ async function loadRecommendedJobsView() {
   const origin = document.getElementById("candidate-origin") ? document.getElementById("candidate-origin").value : "Bangladesh";
 
   profileBar.innerHTML = `
-    <span class="skill-tag" style="background: var(--accent-indigo); color: #fff;">Origin: ${escapeHtml(origin)}</span>
+    <span class="badge badge-primary">Origin: ${escapeHtml(origin)}</span>
     <span class="skill-tag">Target Skills: ${escapeHtml(skills)}</span>
     <span class="skill-tag">Experience: ${escapeHtml(String(exp))}y</span>
   `;
@@ -1227,7 +1251,7 @@ async function loadRecommendedJobsView() {
             </div>
             <div class="score-pill">${Math.round(score.final_score * 100)}%</div>
           </div>
-          <div style="font-size: 11px; color: #a5b4fc; margin: 6px 0;">
+          <div class="text-accent-ui" style="font-size: 11.5px; margin: 6px 0; font-weight: 500;">
             ${escapeHtml(job.experience_level)} · ${escapeHtml(job.workplace_type)} · ${escapeHtml(job.employment_type)}
           </div>
           <div class="job-card-meta">
@@ -1343,12 +1367,12 @@ async function loadTrackedJobsView() {
         <div class="tracker-card" draggable="true" ondragstart="event.dataTransfer && event.dataTransfer.setData('text/plain', '${escapeHtml(item.job_id)}')" onclick="openTrackModal('${escapeHtml(item.job_id)}', '${escapeHtml(item.title || item.job_id)}', '${escapeHtml(item.company_name || '')}', ${Number(item.score) || 0})">
           <div class="tracker-card-title">${escapeHtml(item.title || item.job_id)}</div>
           <div class="tracker-card-company">${escapeHtml(item.company_name || '')} · ${escapeHtml(item.country || '')}</div>
-          ${item.followup_date ? `<div style="font-size: 10.5px; color: #fcd34d; margin-bottom: 4px;">📅 Follow-up: ${escapeHtml(item.followup_date)}</div>` : ''}
+          ${item.followup_date ? `<div class="text-warn-ui" style="font-size: 10.5px; margin-bottom: 4px;">Follow-up: ${escapeHtml(item.followup_date)}</div>` : ''}
           ${item.notes ? `<div style="font-size: 11px; color: var(--text-secondary); margin-bottom: 6px; font-style: italic;">"${escapeHtml(item.notes)}"</div>` : ''}
           <div class="tracker-card-footer">
             <span>${escapeHtml(item.updated_at ? item.updated_at.split('T')[0] : 'Recently')}</span>
             <div style="display:flex; gap:8px; align-items:center;">
-              <a href="${safeUrl(item.apply_url)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" style="color: #818cf8; text-decoration: underline;">Link ↗</a>
+              <a href="${safeUrl(item.apply_url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" onclick="event.stopPropagation();" class="text-accent-ui" style="text-decoration: underline;">Link &#8599;</a>
               <button type="button" class="btn btn-secondary btn-xs" onclick="event.stopPropagation(); deleteTrackedItem('${escapeHtml(item.job_id)}')" title="Remove from tracker">✕</button>
             </div>
           </div>
@@ -1553,6 +1577,20 @@ async function openApplyFlowModal(jobId) {
       document.getElementById("apply-preserved-pitch").value = data.preserved_payload.tailored_pitch;
     }
 
+    // Fallback URLs for blocked / login-walled sites
+    const fbContainer = document.getElementById("apply-fallback-links");
+    if (fbContainer) {
+      const fbs = Array.isArray(data.fallback_urls) ? data.fallback_urls : [];
+      if (fbs.length) {
+        fbContainer.style.display = "flex";
+        fbContainer.innerHTML = `<span class="text-muted-ui" style="font-size:11px; font-weight:600;">Direct Alternatives (if portal blocks access):</span>` +
+          fbs.map(fb => `<a href="${safeUrl(fb.url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" class="btn btn-secondary btn-xs">${escapeHtml(fb.label)} &#8599;</a>`).join("");
+      } else {
+        fbContainer.style.display = "none";
+        fbContainer.innerHTML = "";
+      }
+    }
+
   } catch (err) {
     console.error("Apply resolution error:", err);
     badgeContainer.innerHTML = `<span class="badge badge-primary">DIRECT APPLICATION</span>`;
@@ -1595,52 +1633,52 @@ function renderTrustPanel(detail) {
     { label: "Employer", val: Math.round((sc.employer_score || 0) * 100) }
   ].map(b => `
     <div style="flex:1; min-width:85px;">
-      <div style="display:flex; justify-content:space-between; font-size:10.5px; color:#cbd5e1; margin-bottom:3px;">
-        <span>${b.label}</span><strong>${b.val}%</strong>
+      <div class="text-secondary-ui" style="display:flex; justify-content:space-between; font-size:10.5px; margin-bottom:3px;">
+        <span>${b.label}</span><strong class="tabular-nums">${b.val}%</strong>
       </div>
-      <div style="height:5px; background:rgba(255,255,255,0.08); border-radius:4px; overflow:hidden;">
-        <div style="width:${b.val}%; height:100%; background:linear-gradient(90deg, var(--accent-indigo), var(--accent-purple));"></div>
+      <div style="height:5px; background:var(--slider-track); border-radius:4px; overflow:hidden;">
+        <div style="width:${b.val}%; height:100%; background:var(--accent);"></div>
       </div>
     </div>
   `).join("");
 
   const sg = detail.skill_gap || null;
   const skillGapHtml = (sg && sg.total_required > 0)
-    ? `<div style="margin-bottom:10px; font-size:11.5px; background:rgba(99,102,241,0.08); padding:7px 10px; border-radius:6px;">
+    ? `<div class="surface-well" style="margin-bottom:10px; font-size:11.5px;">
         <strong>Skill Gap (${sg.match_count}/${sg.total_required} matched):</strong>
-        ${sg.matched_skills.length ? `<span style="color:#6ee7b7;">Matched: ${escapeHtml(sg.matched_skills.join(", "))}</span>` : ''}
-        ${sg.missing_skills.length ? ` · <span style="color:#fcd34d;">Missing: ${escapeHtml(sg.missing_skills.slice(0, 6).join(", "))}</span>` : ''}
+        ${sg.matched_skills.length ? `<span class="text-success-ui">Matched: ${escapeHtml(sg.matched_skills.join(", "))}</span>` : ''}
+        ${sg.missing_skills.length ? ` · <span class="text-warn-ui">Missing: ${escapeHtml(sg.missing_skills.slice(0, 6).join(", "))}</span>` : ''}
       </div>`
     : '';
 
   trustBox.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-      <strong style="font-size:12.5px; color:#fff;">🛡️ Job Detail &amp; Trust Panel</strong>
-      <span style="font-size:11px; color:var(--text-muted);">
-        Source: <strong style="color:#a5b4fc;">${escapeHtml(tp.source || job.source || "")}</strong> (${escapeHtml(tp.source_reliability || "")})
+      <strong class="text-primary-ui" style="font-size:12.5px;">Job Detail &amp; Trust Panel</strong>
+      <span class="text-muted-ui" style="font-size:11px;">
+        Source: <strong class="text-accent-ui">${escapeHtml(tp.source || job.source || "")}</strong> (${escapeHtml(tp.source_reliability || "")})
         · Verified: ${lastVer} · Deadline: ${deadlineStr}
-        ${tp.is_sample ? ' · <span style="color:#fcd34d; font-weight:600;">Sample listing</span>' : ''}
+        ${tp.is_sample ? ' · <span class="text-warn-ui" style="font-weight:600;">Sample listing</span>' : ''}
       </span>
     </div>
     <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px;">${scoreBars}</div>
     ${skillGapHtml}
     <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:8px; font-size:11.5px; margin-bottom:10px;">
-      <div style="background:rgba(255,255,255,0.03); padding:8px 10px; border-radius:6px;">
-        <div style="color:#94a3b8; font-weight:600; margin-bottom:2px;">Eligibility &amp; Policy (${escapeHtml(elig.remote_policy || "N/A")})</div>
-        <div style="color:${elig.is_eligible ? "#6ee7b7" : "#fda4af"};">${escapeHtml(elig.reason || "")}</div>
-        ${elig.remote_evidence ? `<div style="color:#94a3b8; font-size:10.5px; margin-top:3px;">Evidence: ${escapeHtml(elig.remote_evidence)}</div>` : ''}
+      <div class="surface-well">
+        <div class="text-muted-ui" style="font-weight:600; margin-bottom:2px;">Eligibility &amp; Policy (${escapeHtml(elig.remote_policy || "N/A")})</div>
+        <div class="${elig.is_eligible ? "text-success-ui" : "text-danger-ui"}">${escapeHtml(elig.reason || "")}</div>
+        ${elig.remote_evidence ? `<div class="text-muted-ui" style="font-size:10.5px; margin-top:3px;">Evidence: ${escapeHtml(elig.remote_evidence)}</div>` : ''}
       </div>
-      <div style="background:rgba(255,255,255,0.03); padding:8px 10px; border-radius:6px;">
-        <div style="color:#94a3b8; font-weight:600; margin-bottom:2px;">Canonical Salary (BDT &amp; USD)</div>
-        <div style="color:#e2e8f0;">${salarySummary}</div>
+      <div class="surface-well">
+        <div class="text-muted-ui" style="font-weight:600; margin-bottom:2px;">Canonical Salary (BDT &amp; USD)</div>
+        <div class="text-primary-ui">${salarySummary}</div>
       </div>
-      <div style="background:rgba(255,255,255,0.03); padding:8px 10px; border-radius:6px;">
-        <div style="color:#94a3b8; font-weight:600; margin-bottom:2px;">Timezone Overlap (${escapeHtml(tz.feasibility_status || "N/A")})</div>
-        <div style="color:#e2e8f0;">${escapeHtml(tzSchedule.recommended_overlap_window_local || "")}</div>
-        <div style="color:#94a3b8; font-size:10.5px; margin-top:2px;">${escapeHtml(tzUi.plain_english_summary || "")}</div>
+      <div class="surface-well">
+        <div class="text-muted-ui" style="font-weight:600; margin-bottom:2px;">Timezone Overlap (${escapeHtml(tz.feasibility_status || "N/A")})</div>
+        <div class="text-primary-ui">${escapeHtml(tzSchedule.recommended_overlap_window_local || "")}</div>
+        <div class="text-muted-ui" style="font-size:10.5px; margin-top:2px;">${escapeHtml(tzUi.plain_english_summary || "")}</div>
       </div>
     </div>
-    ${job.job_context ? `<div style="font-size:11.5px; color:#cbd5e1; line-height:1.45; max-height:95px; overflow-y:auto; background:rgba(0,0,0,0.2); padding:8px 10px; border-radius:6px;">${escapeHtml(job.job_context)}</div>` : ''}
+    ${job.job_context ? `<div class="surface-well text-secondary-ui" style="font-size:11.5px; line-height:1.45; max-height:95px; overflow-y:auto;">${escapeHtml(job.job_context)}</div>` : ''}
   `;
 }
 
@@ -1672,7 +1710,7 @@ async function loadAlertsView() {
             <div><strong>Keywords:</strong> ${escapeHtml(a.query || 'Any')}</div>
             <div><strong>Country Scope:</strong> ${escapeHtml(a.country || 'Worldwide')}</div>
             <div><strong>Channel:</strong> ${escapeHtml(a.notify_channel || 'none')}${a.notify_target ? ` (${escapeHtml(a.notify_target)})` : ''}</div>
-            <div><strong>Status:</strong> <span style="color: ${a.is_active === false ? '#94a3b8' : '#6ee7b7'};">${a.is_active === false ? '⏸ Paused' : '● Active'}</span></div>
+            <div><strong>Status:</strong> <span class="${a.is_active === false ? 'text-muted-ui' : 'text-success-ui'}">${a.is_active === false ? 'Paused' : 'Active'}</span></div>
           </div>
         </div>
       `).join("");
@@ -1680,15 +1718,15 @@ async function loadAlertsView() {
 
     if (digestContainer) {
       if (!matches.length) {
-        digestContainer.innerHTML = `<div style="font-size: 12px; color: var(--text-muted);">No matched notifications yet. Click "Check Matches Now" to evaluate subscriptions.</div>`;
+        digestContainer.innerHTML = `<div class="text-muted-ui" style="font-size: 12px;">No matched notifications yet. Click "Check Matches Now" to evaluate subscriptions.</div>`;
       } else {
         digestContainer.innerHTML = matches.slice(0, 15).map(m => `
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; background:rgba(255,255,255,0.03); border:1px solid var(--border-subtle); border-radius:8px; padding:10px 12px; font-size:12px;">
+          <div class="surface-well" style="display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:12px;">
             <div>
               <strong>${escapeHtml(m.title)}</strong> at ${escapeHtml(m.company)}
-              <div style="color:var(--text-muted); font-size:11px;">${escapeHtml(m.explanation || '')} · ${escapeHtml(m.salary || 'Negotiable')}</div>
+              <div class="text-muted-ui" style="font-size:11px;">${escapeHtml(m.explanation || '')} · ${escapeHtml(m.salary || 'Negotiable')}</div>
             </div>
-            <a href="${safeUrl(m.apply_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Apply ↗</a>
+            <a href="${safeUrl(m.apply_url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" class="btn btn-secondary btn-xs">Apply &#8599;</a>
           </div>
         `).join("");
       }
@@ -1784,15 +1822,15 @@ async function loadMarketAnalytics() {
         const empHtml = (bd.top_employers || []).map(e => `<span class="skill-tag">${escapeHtml(e.company)} (${e.openings})</span>`).join(" ");
         bdBody.innerHTML = `
           <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:12px;">
-            <div style="background:rgba(255,255,255,0.03); padding:10px; border-radius:8px;">
-              <div style="font-size:11px; color:var(--text-muted);">Local BD Openings</div>
-              <strong style="font-size:18px; color:#fff;">${Number(bd.local_bd_openings || 0)}</strong>
-              <div style="font-size:11px; color:#6ee7b7;">Median: ${bdMed}</div>
+            <div class="surface-well">
+              <div class="text-muted-ui" style="font-size:11px;">Local BD Openings</div>
+              <strong class="text-primary-ui tabular-nums" style="font-size:18px;">${Number(bd.local_bd_openings || 0)}</strong>
+              <div class="text-success-ui tabular-nums" style="font-size:11px;">Median: ${bdMed}</div>
             </div>
-            <div style="background:rgba(255,255,255,0.03); padding:10px; border-radius:8px;">
-              <div style="font-size:11px; color:var(--text-muted);">Worldwide Remote-Eligible</div>
-              <strong style="font-size:18px; color:#fff;">${Number(bd.worldwide_remote_eligible_openings || 0)}</strong>
-              <div style="font-size:11px; color:#a5b4fc;">Median: ${remMed}</div>
+            <div class="surface-well">
+              <div class="text-muted-ui" style="font-size:11px;">Worldwide Remote-Eligible</div>
+              <strong class="text-primary-ui tabular-nums" style="font-size:18px;">${Number(bd.worldwide_remote_eligible_openings || 0)}</strong>
+              <div class="text-accent-ui tabular-nums" style="font-size:11px;">Median: ${remMed}</div>
             </div>
           </div>
           <div style="margin-bottom:8px;"><strong>Top BD Categories:</strong> ${catsHtml || "No local categories indexed yet"}</div>
@@ -1844,13 +1882,13 @@ async function handleResumeImport() {
       out.innerHTML = `
         <strong>Extracted ${skills.length} skills</strong> · Experience: <strong>${Number(data.experience_years || 0)}y</strong> · Education: <strong>${escapeHtml(data.education_level || "")}</strong><br>
         Market Readiness: <strong>${Number(gap.readiness_pct || 0)}%</strong> (${gap.covered_count || 0}/${gap.top_skills_checked || 12} top AI/Data skills)<br>
-        ${missingNames ? `High-impact gaps: <span style="color:#fcd34d;">${escapeHtml(missingNames)}</span>` : "All top market skills covered!"}
+        ${missingNames ? `High-impact gaps: <span class="text-warn-ui">${escapeHtml(missingNames)}</span>` : "All top market skills covered!"}
       `;
     }
     const banner = document.getElementById("market-skill-gap-banner");
     if (banner) {
       banner.style.display = "block";
-      banner.innerHTML = `CV Profile Active (${skills.length} skills, ${Number(data.experience_years || 0)}y) · ${missingNames ? `Market gaps: <span style="color:#fcd34d;">${escapeHtml(missingNames)}</span>` : "Top skills covered"}`;
+      banner.innerHTML = `CV Profile Active (${skills.length} skills, ${Number(data.experience_years || 0)}y) · ${missingNames ? `Market gaps: <span class="text-warn-ui">${escapeHtml(missingNames)}</span>` : "Top skills covered"}`;
     }
     loadJobs();
   } catch (err) {
@@ -2173,29 +2211,29 @@ async function loadCompaniesView() {
     }
 
     container.innerHTML = companies.map(c => `
-      <div class="glass-card job-card" style="display: flex; flex-direction: column; justify-content: space-between;">
+      <div class="job-card">
         <div>
-          <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 8px;">
-            <h3 style="font-size: 16px; font-weight: 700; color: #fff; margin: 0;">${escapeHtml(c.name)}</h3>
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px;">
+            <h3 class="text-primary-ui" style="font-size: 16px; font-weight: 700; margin: 0;">${escapeHtml(c.name)}</h3>
             <span class="company-tier tier-${(c.tier || 'sme').toLowerCase().replace(/[^a-z]/g, '-')}">${escapeHtml(c.tier || 'Corporate')}</span>
           </div>
-          <div style="font-size: 12px; color: var(--accent-indigo); font-weight: 500; margin-bottom: 8px;">
+          <div class="text-accent-ui" style="font-size: 12px; font-weight: 600; margin-bottom: 8px;">
             ${escapeHtml(c.industry || 'Technology')}
           </div>
-          <div style="font-size: 12.5px; color: var(--text-secondary); margin-bottom: 12px; line-height: 1.5;">
+          <div class="text-secondary-ui" style="font-size: 12.5px; margin-bottom: 12px; line-height: 1.5;">
             <strong>Typical Roles:</strong> ${escapeHtml((c.typical_roles || []).join(', '))}
           </div>
-          <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px;">
-            <span class="badge" style="background: rgba(99, 102, 241, 0.12); color: #a5b4fc; font-size: 11px;">📍 ${escapeHtml(c.location || 'Remote')}</span>
-            <span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #6ee7b7; font-size: 11px;">💼 ${escapeHtml(c.workplace_type || 'Remote')}</span>
-            ${c.salary_range && c.salary_range !== 'not verified' ? `<span class="badge" style="background: rgba(245, 158, 11, 0.12); color: #fcd34d; font-size: 11px; font-weight: 600;">💰 ${escapeHtml(c.salary_range)}</span>` : `<span class="badge" style="background: rgba(100, 116, 139, 0.15); color: #94a3b8; font-size: 11px;">Salary: not verified</span>`}
+          <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;">
+            <span class="badge badge-primary">${escapeHtml(c.location || 'Remote')}</span>
+            <span class="badge badge-success">${escapeHtml(c.workplace_type || 'Remote')}</span>
+            ${c.salary_range && c.salary_range !== 'not verified' ? `<span class="badge badge-conditional">${escapeHtml(c.salary_range)}</span>` : `<span class="badge text-muted-ui" style="background: var(--bg-surface); border-color: var(--border-subtle);">Salary: not verified</span>`}
           </div>
         </div>
         <div style="display: flex; gap: 8px; border-top: 1px solid var(--border-subtle); padding-top: 12px;">
-          <a href="${safeUrl(c.careers_url && c.careers_url !== 'not verified' ? c.careers_url : c.website)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm" style="flex: 1; text-align: center; text-decoration: none;">
+          <a href="${safeUrl(c.careers_url && c.careers_url !== 'not verified' ? c.careers_url : c.website)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" class="btn btn-primary btn-sm" style="flex: 1;">
             Official Careers ↗
           </a>
-          <button class="btn btn-secondary btn-sm company-profile-btn" data-company="${escapeHtml(c.name)}" style="flex: 1;">
+          <button type="button" class="btn btn-secondary btn-sm company-profile-btn" data-company="${escapeHtml(c.name)}" style="flex: 1;">
             Live Openings
           </button>
         </div>
@@ -2247,29 +2285,29 @@ async function openCompanyDetailModal(companyName) {
 
     const openingsHtml = openings.length
       ? openings.map(j => `
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--border-subtle); border-radius:8px; margin-bottom:8px; background:rgba(255,255,255,0.03);">
+          <div class="surface-well" style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:8px;">
             <div>
-              <strong style="color:#fff;">${escapeHtml(j.title)}</strong>
-              <div style="font-size:11.5px; color:var(--text-muted);">${escapeHtml(j.location || j.country)} · ${escapeHtml(j.workplace_type)} · ${escapeHtml(j.salary ? j.salary.raw_text : "Negotiable")}</div>
+              <strong class="text-primary-ui">${escapeHtml(j.title)}</strong>
+              <div class="text-muted-ui" style="font-size:11.5px;">${escapeHtml(j.location || j.country)} · ${escapeHtml(j.workplace_type)} · ${escapeHtml(j.salary ? j.salary.raw_text : "Negotiable")}</div>
             </div>
             <button type="button" class="btn btn-primary btn-xs" onclick="document.getElementById('company-detail-modal').classList.remove('show'); openApplyFlowModal('${escapeHtml(j.id)}');">Details &amp; Apply ↗</button>
           </div>
         `).join("")
-      : `<div style="font-size:12.5px; color:var(--text-muted); padding:12px; background:rgba(255,255,255,0.02); border-radius:8px;">No live openings currently indexed in local catalog. Visit the official careers page below to check directly.</div>`;
+      : `<div class="surface-well text-muted-ui" style="font-size:12.5px;">No live openings currently indexed in local catalog. Visit the official careers page below to check directly.</div>`;
 
     bodyEl.innerHTML = `
-      <div style="margin-bottom:14px; font-size:12.5px; color:var(--text-secondary);">
+      <div class="text-secondary-ui" style="margin-bottom:14px; font-size:12.5px;">
         <div><strong>Location:</strong> ${escapeHtml(c.location || "Remote")} · <strong>Remote Policy:</strong> ${escapeHtml(c.remote_policy || "N/A")}</div>
         <div style="margin-top:4px;"><strong>Typical Roles:</strong> ${escapeHtml((c.typical_roles || []).join(", "))}</div>
         <div style="margin-top:4px;"><strong>Public Salary Range:</strong> ${escapeHtml(c.salary_range || "not verified")}</div>
       </div>
       <div style="margin-bottom:14px;">
-        <strong style="display:block; margin-bottom:8px; font-size:13px; color:#fff;">Real Live Openings (${openings.length})</strong>
+        <strong class="text-primary-ui" style="display:block; margin-bottom:8px; font-size:13px;">Real Live Openings (${openings.length})</strong>
         ${openingsHtml}
       </div>
       <div style="display:flex; gap:10px; justify-content:flex-end;">
         <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('company-detail-modal').classList.remove('show'); filterByCompany('${escapeHtml(c.name || companyName)}');">Search in Explorer</button>
-        <a href="${safeUrl(c.careers_url && c.careers_url !== 'not verified' ? c.careers_url : c.website)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Official Careers Page ↗</a>
+        <a href="${safeUrl(c.careers_url && c.careers_url !== 'not verified' ? c.careers_url : c.website)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" class="btn btn-primary btn-sm">Official Careers Page ↗</a>
       </div>
     `;
   } catch (err) {
@@ -2356,23 +2394,23 @@ function renderSourceHealthTable(categoryFilter = "ALL") {
     else if (s.status === "PARTIAL") badgeClass = "status-badge-partial";
     else if (s.status === "ERROR") badgeClass = "status-badge-error";
 
-    const lastSuccessTime = s.last_success ? escapeHtml(new Date(s.last_success).toLocaleString()) : '<span style="color: var(--text-muted);">-</span>';
-    const httpCode = s.http_status ? `<span class="badge" style="background: rgba(255,255,255,0.06); font-family: monospace;">${s.http_status}</span>` : '<span style="color: var(--text-muted);">-</span>';
-    const errorMsg = s.last_error ? `<span style="color: #fb7185; font-size: 11px;">${escapeHtml(s.last_error)}</span>` : (s.status === "ACTIVE" ? '<span style="color: #34d399; font-size: 11px;">✓ Operational & verified</span>' : '<span style="color: var(--text-muted); font-size: 11px;">No live API adapter registered</span>');
+    const lastSuccessTime = s.last_success ? escapeHtml(new Date(s.last_success).toLocaleString()) : '<span class="text-muted-ui">-</span>';
+    const httpCode = s.http_status ? `<span class="badge" style="background: var(--bg-surface); border-color: var(--border-subtle); font-family: var(--font-mono);">${s.http_status}</span>` : '<span class="text-muted-ui">-</span>';
+    const errorMsg = s.last_error ? `<span class="text-danger-ui" style="font-size: 11px;">${escapeHtml(s.last_error)}</span>` : (s.status === "ACTIVE" ? '<span class="text-success-ui" style="font-size: 11px;">Operational &amp; verified</span>' : '<span class="text-muted-ui" style="font-size: 11px;">No live API adapter registered</span>');
 
     return `
       <tr>
         <td>
-          <div style="font-weight: 600; color: #fff;">${escapeHtml(s.name)}</div>
-          <div style="font-size: 10.5px; color: var(--text-muted); font-family: monospace;">${escapeHtml(s.id)}</div>
+          <div class="text-primary-ui" style="font-weight: 600;">${escapeHtml(s.name)}</div>
+          <div class="text-muted-ui" style="font-size: 10.5px; font-family: var(--font-mono);">${escapeHtml(s.id)}</div>
         </td>
         <td>
-          <span style="font-size: 12px; color: #cbd5e1;">${escapeHtml(s.category)}</span>
-          <div style="font-size: 10px; color: var(--accent-indigo);">${escapeHtml(s.region)}</div>
+          <span class="text-secondary-ui" style="font-size: 12px;">${escapeHtml(s.category)}</span>
+          <div class="text-accent-ui" style="font-size: 10.5px;">${escapeHtml(s.region)}</div>
         </td>
         <td>
-          <span class="badge" style="background: rgba(99, 102, 241, 0.15); color: #a5b4fc; font-size: 10.5px;">${escapeHtml(s.type)}</span>
-          <div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">${escapeHtml(s.access_method)}</div>
+          <span class="badge badge-primary" style="font-size: 10.5px;">${escapeHtml(s.type)}</span>
+          <div class="text-muted-ui" style="font-size: 10px; margin-top: 2px;">${escapeHtml(s.access_method)}</div>
         </td>
         <td>
           <span class="status-badge ${badgeClass}">
@@ -2380,10 +2418,10 @@ function renderSourceHealthTable(categoryFilter = "ALL") {
             ${escapeHtml(s.status)}
           </span>
         </td>
-        <td style="font-weight: 600; color: #fff;">${s.jobs_found || 0}</td>
-        <td style="font-weight: 600; color: #38bdf8;">${s.jobs_deduped || 0}</td>
+        <td class="text-primary-ui tabular-nums" style="font-weight: 600;">${s.jobs_found || 0}</td>
+        <td class="text-info-ui tabular-nums" style="font-weight: 600;">${s.jobs_deduped || 0}</td>
         <td>${httpCode}</td>
-        <td style="font-size: 11.5px; color: #cbd5e1;">${lastSuccessTime}</td>
+        <td class="text-secondary-ui" style="font-size: 11.5px;">${lastSuccessTime}</td>
         <td>${errorMsg}</td>
       </tr>
     `;
@@ -2399,9 +2437,9 @@ async function triggerIngestionPipeline() {
   if (btn) btn.disabled = true;
   if (banner) {
     banner.style.display = "block";
-    banner.style.background = "rgba(99, 102, 241, 0.15)";
-    banner.style.border = "1px solid rgba(99, 102, 241, 0.4)";
-    banner.style.color = "#c7d2fe";
+    banner.style.background = "var(--info-bg)";
+    banner.style.border = "1px solid var(--info-border)";
+    banner.style.color = "var(--info-fg)";
     banner.innerHTML = `<span class="loader-spinner" style="display: inline-block; width: 14px; height: 14px; vertical-align: middle; margin-right: 8px;"></span> Harvesting live jobs across registered sources in parallel...`;
   }
 
@@ -2414,18 +2452,18 @@ async function triggerIngestionPipeline() {
     if (!res.ok) throw new Error(data.detail || "Unauthorized or ingestion error");
     const sum = data.summary || {};
     if (banner) {
-      banner.style.background = "rgba(16, 185, 129, 0.15)";
-      banner.style.border = "1px solid rgba(16, 185, 129, 0.4)";
-      banner.style.color = "#6ee7b7";
-      banner.innerHTML = `✓ Ingestion completed: Harvested <strong>${Number(sum.total_raw_jobs || 0)}</strong> raw jobs across <strong>${Number(sum.sources_active || 0)}</strong> active sources, removed <strong>${Number(sum.duplicates_removed || 0)}</strong> duplicates in <strong>${Number(sum.elapsed_seconds || 0)}s</strong>.`;
+      banner.style.background = "var(--success-bg)";
+      banner.style.border = "1px solid var(--success-border)";
+      banner.style.color = "var(--success-fg)";
+      banner.innerHTML = `Ingestion completed: Harvested <strong>${Number(sum.total_raw_jobs || 0)}</strong> raw jobs across <strong>${Number(sum.sources_active || 0)}</strong> active sources, removed <strong>${Number(sum.duplicates_removed || 0)}</strong> duplicates in <strong>${Number(sum.elapsed_seconds || 0)}s</strong>.`;
     }
     await loadSourceHealthView();
     await loadJobs();
   } catch (err) {
     if (banner) {
-      banner.style.background = "rgba(244, 63, 94, 0.15)";
-      banner.style.border = "1px solid rgba(244, 63, 94, 0.4)";
-      banner.style.color = "#fda4af";
+      banner.style.background = "var(--danger-bg)";
+      banner.style.border = "1px solid var(--danger-border)";
+      banner.style.color = "var(--danger-fg)";
       banner.textContent = `Ingestion error: ${err.message}`;
     }
   } finally {

@@ -145,18 +145,25 @@ app.add_middleware(GZipMiddleware, minimum_size=1000)
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "no-referrer-when-downgrade")
     response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     response.headers.setdefault(
         "Content-Security-Policy",
-        "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval'; img-src 'self' https: data: blob:; frame-ancestors 'none';"
+        "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval'; "
+        "connect-src 'self' https: http://localhost:* http://127.0.0.1:*; "
+        "script-src 'self' https: 'unsafe-inline' 'unsafe-eval'; "
+        "style-src 'self' https: 'unsafe-inline'; "
+        "font-src 'self' https: data:; "
+        "img-src 'self' https: data: blob:; "
+        "frame-ancestors 'self' https://*.vercel.app;"
     )
     return response
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_get_allowed_origins(),
+    allow_origin_regex=r"^https://job-analyzer(-[a-z0-9-]+)?\.vercel\.app$",
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "X-User-Id", "X-Admin-Key"],

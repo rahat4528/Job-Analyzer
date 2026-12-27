@@ -18,7 +18,8 @@ from core.deduplicator import deduplicate_jobs
 from core.source_registry import source_registry, SourceMetadata
 from ingestion.shared_connectors import (
     ArbeitnowConnector, RemotiveConnector, JobicyConnector, WWRRssConnector,
-    GreenhouseConnector, LeverConnector, AshbyConnector, SmartRecruitersConnector
+    GreenhouseConnector, LeverConnector, AshbyConnector, SmartRecruitersConnector,
+    RemoteOKFeedConnector, HimalayasConnector, WorkingNomadsConnector
 )
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,12 @@ class JobIngestionPipeline:
             return RemotiveConnector()
         elif parser == "jobicy":
             return JobicyConnector()
+        elif parser == "remoteok":
+            return RemoteOKFeedConnector()
+        elif parser == "himalayas":
+            return HimalayasConnector()
+        elif parser == "workingnomads":
+            return WorkingNomadsConnector()
         elif parser == "wwr_rss":
             return WWRRssConnector(src.endpoint, src.name)
         elif parser == "greenhouse" and src.company_slug:

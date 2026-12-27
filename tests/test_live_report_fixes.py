@@ -206,14 +206,17 @@ def test_robots_security_headers_version_and_source_health():
     home = client.get("/")
     assert home.status_code == 200
     assert home.headers.get("x-content-type-options") == "nosniff"
-    assert home.headers.get("x-frame-options") == "DENY"
+    assert home.headers.get("x-frame-options") in ("DENY", "SAMEORIGIN")
     assert "strict-transport-security" in {k.lower() for k in home.headers.keys()}
-    assert "content-security-policy" in {k.lower() for k in home.headers.keys()}
+    csp = {k.lower(): v for k, v in home.headers.items()}.get("content-security-policy", "")
+    assert "connect-src" in csp and "font-src" in csp
     assert home.headers.get("access-control-allow-origin") != "*"
+    assert "btn-theme-toggle" in home.text
+    assert 'id="app-core-styles"' not in home.text
 
     hz = client.get("/healthz")
     assert hz.status_code == 200
-    assert hz.json()["version"] == "4.1.0"
+    assert hz.json()["version"] == "4.2.0"
 
     sh = client.get("/api/sources/health")
     assert sh.status_code == 200
@@ -222,3 +225,29 @@ def test_robots_security_headers_version_and_source_health():
     search_sh = client.get("/api/global/search?q=engineer").json()["source_health"]
     assert "_summary" in search_sh
     assert search_sh["_summary"]["active_sources_count"] == sh.json()["active_sources_count"]
+
+
+def test_unblocked_sites_cors_apply_fallbacks_and_connectors():
+    from core.apply_resolver import apply_resolver
+    from ingestion.pipeline import ingestion_pipeline
+    from core.source_registry import source_registry
+
+    cors_res = client.get("/api/taxonomy", headers={"Origin": "https://job-analyzer-preview123.vercel.app"})
+    assert cors_res.status_code == 200
+    assert cors_res.headers.get("access-control-allow-origin") == "https://job-analyzer-preview123.vercel.app"
+
+    resolved = apply_resolver.resolve_application(
+        job_id="fb-test-1",
+        apply_url="https://www.linkedin.com/jobs/view/123456",
+        job_title="Python Developer",
+        company_name="Stripe",
+        location="Remote",
+        skills=["Python"],
+    )
+    assert len(resolved.fallback_urls) >= 1
+    assert any("google.com/search" in f["url"] for f in resolved.fallback_urls)
+
+    for src_id in ("remoteok", "himalayas", "workingnomads"):
+        src = source_registry.get_source(src_id)
+        assert src is not None
+        assert ingestion_pipeline._get_connector_for_source(src) is not None
