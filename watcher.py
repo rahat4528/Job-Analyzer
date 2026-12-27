@@ -17,9 +17,9 @@ except ImportError:
 
 from core.models import UserProfile, ScoringWeights
 from core.db import (
-    init_db, upsert_jobs, list_alert_subscriptions,
-    record_alert_match, search_global_jobs
+    init_db, upsert_jobs, record_alert_match
 )
+from core.notifier import evaluate_and_notify
 from ingestion.bdjobs_client import BDJobsClient
 from scoring.scorer import JobScorer
 
@@ -97,40 +97,20 @@ def run_watcher(
                         "apply_url": item.job.apply_url
                     })
 
-        # Evaluate active user alert subscriptions against live SQLite catalog
-        subs = [s for s in list_alert_subscriptions() if s.get("is_active")]
-        for sub in subs:
-            matched_jobs = search_global_jobs(
-                q=sub.get("query") or None,
-                country=sub.get("country") if sub.get("country") != "Worldwide" else None,
-                workplace_type="Remote" if sub.get("remote_only") else None,
-                experience_level=sub.get("experience_level") if sub.get("experience_level") not in (None, "Any") else None,
-                limit=25
-            )
-            for mj in matched_jobs:
-                inserted = record_alert_match(
-                    job_id=mj.id,
-                    title=mj.title,
-                    company=mj.company.name,
-                    category=mj.category_name,
-                    score=1.0,
-                    explanation=f"Matched subscription: {sub.get('title')}",
-                    salary=mj.salary.raw_text,
-                    apply_url=mj.apply_url,
-                    subscription_id=sub.get("id"),
-                    owner_id=sub.get("owner_id", "default")
-                )
-                if inserted:
-                    all_new_alerts.append({
-                        "timestamp": now_str,
-                        "job_id": mj.id,
-                        "title": mj.title,
-                        "company": mj.company.name,
-                        "category": mj.category_name,
-                        "score": 1.0,
-                        "salary": mj.salary.raw_text,
-                        "apply_url": mj.apply_url
-                    })
+        # Evaluate active user alert subscriptions & dispatch notifications via notifier
+        eval_summary = evaluate_and_notify(owner_id=None, send_notifications=True)
+        for digest in eval_summary.get("digests", []):
+            for mj in digest.get("matches", []):
+                all_new_alerts.append({
+                    "timestamp": now_str,
+                    "job_id": mj["job_id"],
+                    "title": mj["title"],
+                    "company": mj["company"],
+                    "category": digest["title"],
+                    "score": 1.0,
+                    "salary": mj.get("salary", "Negotiable"),
+                    "apply_url": mj["apply_url"]
+                })
 
         print(f" -> Recorded {len(all_new_alerts)} newly matched alert notifications in SQLite.")
 

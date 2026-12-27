@@ -2533,6 +2533,7 @@ body {
         <!-- Quick filter tags -->
         <div class="quick-filter-chips">
           <span class="quick-label">Trending:</span>
+          <button type="button" id="btn-internship-mode" class="quick-chip" title="Filter Internship & Entry-Level eligible roles closing within 30 days">🎓 Internship & Fresher Mode</button>
           <button class="quick-chip" data-query="Remote Software Engineer worldwide">🌍 Remote Worldwide</button>
           <button class="quick-chip" data-query="Remote C++ Developer">⚡ Remote C++</button>
           <button class="quick-chip" data-query="Java Internship">🎓 Java Internship</button>
@@ -2661,8 +2662,8 @@ body {
 
           <div class="form-group">
             <label>
-              <input type="checkbox" id="check-partners" checked style="accent-color: var(--accent-indigo); margin-right: 6px;">
-              Include Partner Portals (Skill.jobs, Chakri)
+              <input type="checkbox" id="check-partners" style="accent-color: var(--accent-indigo); margin-right: 6px;">
+              Include Sample / Demo Listings
             </label>
           </div>
 
@@ -2682,6 +2683,9 @@ body {
           <!-- Advanced Filters Accordion -->
           <div class="weights-panel">
             <div class="weights-title">International & Career Filters</div>
+            <div class="filter-check-row">
+              <label><input type="checkbox" id="filter-internship-mode"> 🎓 Internship & Fresher Mode</label>
+            </div>
             <div class="filter-check-row">
               <label><input type="checkbox" id="filter-visa-only"> Visa Sponsorship Available</label>
             </div>
@@ -2868,20 +2872,32 @@ body {
           <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg>
           Active Job Alerts & Automated Notification Watcher
         </div>
-        <div style="display: flex; gap: 12px; margin-bottom: 20px;">
-          <input type="text" id="new-alert-query" class="form-input" placeholder="e.g. Remote C++ Developer, Worldwide Python..." style="max-width: 320px;">
-          <select id="new-alert-country" class="form-select" style="max-width: 200px;">
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; align-items: center;">
+          <input type="text" id="new-alert-query" class="form-input" placeholder="e.g. Python Intern, Cybersecurity, Remote C++" style="max-width: 260px;">
+          <select id="new-alert-country" class="form-select" style="max-width: 175px;">
             <option value="Worldwide">Worldwide Remote</option>
             <option value="Bangladesh">Bangladesh</option>
             <option value="Germany">Germany</option>
             <option value="United States">United States</option>
             <option value="India">India</option>
           </select>
-          <button id="btn-create-alert" class="btn btn-primary">+ Create New Alert</button>
+          <select id="new-alert-channel" class="form-select" style="max-width: 165px;">
+            <option value="none">In-app Digest Only</option>
+            <option value="email">Email Digest</option>
+            <option value="telegram">Telegram Bot</option>
+          </select>
+          <input type="text" id="new-alert-target" class="form-input" placeholder="Email or Telegram Chat ID" style="max-width: 220px; display: none;">
+          <button id="btn-create-alert" class="btn btn-primary">+ Create Alert</button>
+          <button id="btn-evaluate-alerts" class="btn btn-secondary">Check Matches Now</button>
         </div>
 
         <div id="alerts-list-container" class="alerts-grid">
           <!-- Injected dynamically -->
+        </div>
+
+        <div style="margin-top: 24px; border-top: 1px solid var(--border-subtle); padding-top: 16px;">
+          <div class="section-title" style="margin-bottom: 10px;">Recent Alert Digest &amp; Matches</div>
+          <div id="alerts-digest-container" style="display: flex; flex-direction: column; gap: 8px;"></div>
         </div>
       </div>
     </div>
@@ -3528,6 +3544,11 @@ LIMIT 15;</code></pre>
           <div id="apply-alert-box" class="apply-alert-banner" style="display: none;">
             <div id="apply-alert-icon">🔐</div>
             <div id="apply-alert-text">Platform authentication or manual candidate verification detected.</div>
+          </div>
+
+          <!-- Job Detail & Trust Panel (2.3) -->
+          <div id="trust-panel-container" class="apply-section" style="background: rgba(15, 23, 42, 0.55); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px;">
+            <div style="font-size: 12px; color: var(--text-muted);">Loading trust verification, score breakdown, Dhaka timezone overlap, and canonical salary...</div>
           </div>
 
           <!-- Flow & Step-by-Step Instructions -->

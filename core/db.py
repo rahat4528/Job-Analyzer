@@ -2,6 +2,7 @@ import sqlite3
 import os
 import json
 import statistics
+import uuid
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Optional, Any, Tuple
 from core.models import (
@@ -202,11 +203,28 @@ def init_db():
         remote_only INTEGER DEFAULT 1,
         international_only INTEGER DEFAULT 0,
         experience_level TEXT DEFAULT 'Any',
+        notify_channel TEXT DEFAULT 'none',
+        notify_target TEXT DEFAULT '',
+        unsubscribe_token TEXT,
+        last_notified_at TEXT,
         is_active INTEGER DEFAULT 1,
         created_at TEXT NOT NULL,
         updated_at TEXT
     );
     """)
+
+    alert_cols = [row[1] for row in cursor.execute("PRAGMA table_info(alert_subscriptions)").fetchall()]
+    for col, col_def in {
+        "notify_channel": "TEXT DEFAULT 'none'",
+        "notify_target": "TEXT DEFAULT ''",
+        "unsubscribe_token": "TEXT",
+        "last_notified_at": "TEXT"
+    }.items():
+        if col not in alert_cols:
+            try:
+                cursor.execute(f"ALTER TABLE alert_subscriptions ADD COLUMN {col} {col_def}")
+            except Exception:
+                pass
 
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS alert_matches (
@@ -484,7 +502,8 @@ def search_global_jobs(
     freshness_days: Optional[int] = None,
     include_sample: bool = False,
     owner_id: Optional[str] = None,
-    exclude_expired: bool = True
+    exclude_expired: bool = True,
+    internship_mode: bool = False
 ) -> List[NormalizedJob]:
     """Backward-compatible entry point returning List[NormalizedJob]."""
     jobs, _ = search_global_jobs_with_diagnostics(
@@ -508,7 +527,8 @@ def search_global_jobs(
         freshness_days=freshness_days,
         include_sample=include_sample,
         owner_id=owner_id,
-        exclude_expired=exclude_expired
+        exclude_expired=exclude_expired,
+        internship_mode=internship_mode
     )
     return jobs
 
@@ -533,7 +553,8 @@ def search_global_jobs_with_diagnostics(
     freshness_days: Optional[int] = None,
     include_sample: bool = False,
     owner_id: Optional[str] = None,
-    exclude_expired: bool = True
+    exclude_expired: bool = True,
+    internship_mode: bool = False
 ) -> Tuple[List[NormalizedJob], Dict[str, Any]]:
     """
     Production-grade global search pipeline:
@@ -572,6 +593,12 @@ def search_global_jobs_with_diagnostics(
         now_iso = datetime.now(timezone.utc).isoformat()
         conditions.append("(deadline IS NULL OR deadline = '' OR deadline >= ?)")
         params.append(now_iso)
+
+    if internship_mode:
+        conditions.append("(experience_level IN ('Internship', 'Entry Level', 'Junior') OR LOWER(employment_type) = 'internship')")
+        cutoff_30d = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+        conditions.append("(deadline IS NULL OR deadline = '' OR deadline <= ?)")
+        params.append(cutoff_30d)
 
     # Source filter
     if source and source.lower() not in ["all", "any", ""]:
@@ -942,13 +969,16 @@ def get_tracked_jobs(owner_id: str = "default") -> List[Dict[str, Any]]:
 
 # ==================== ALERT SUBSCRIPTIONS & MATCHES ====================
 
-def list_alert_subscriptions(owner_id: str = "default") -> List[Dict[str, Any]]:
+def list_alert_subscriptions(owner_id: Optional[str] = "default") -> List[Dict[str, Any]]:
     init_db()
     conn = get_connection()
-    rows = conn.cursor().execute(
-        "SELECT * FROM alert_subscriptions WHERE owner_id = ? ORDER BY id DESC",
-        (owner_id,)
-    ).fetchall()
+    if owner_id is None:
+        rows = conn.cursor().execute("SELECT * FROM alert_subscriptions ORDER BY id DESC").fetchall()
+    else:
+        rows = conn.cursor().execute(
+            "SELECT * FROM alert_subscriptions WHERE owner_id = ? ORDER BY id DESC",
+            (owner_id,)
+        ).fetchall()
     conn.close()
     results = []
     for r in rows:
@@ -966,16 +996,28 @@ def create_alert_subscription(
     remote_only: bool = True,
     international_only: bool = False,
     experience_level: str = "Any",
+    notify_channel: str = "none",
+    notify_target: str = "",
     owner_id: str = "default"
 ) -> Dict[str, Any]:
     init_db()
     conn = get_connection()
     cursor = conn.cursor()
     now_str = datetime.now(timezone.utc).isoformat()
+    unsub_token = uuid.uuid4().hex
     cursor.execute("""
-    INSERT INTO alert_subscriptions (owner_id, title, query, country, remote_only, international_only, experience_level, is_active, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
-    """, (owner_id, title.strip(), query.strip(), country.strip(), 1 if remote_only else 0, 1 if international_only else 0, experience_level, now_str, now_str))
+    INSERT INTO alert_subscriptions (
+        owner_id, title, query, country, remote_only, international_only,
+        experience_level, notify_channel, notify_target, unsubscribe_token,
+        is_active, created_at, updated_at
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+    """, (
+        owner_id, title.strip(), query.strip(), country.strip(),
+        1 if remote_only else 0, 1 if international_only else 0,
+        experience_level, notify_channel, notify_target.strip(), unsub_token,
+        now_str, now_str
+    ))
     sub_id = cursor.lastrowid
     conn.commit()
     row = cursor.execute("SELECT * FROM alert_subscriptions WHERE id = ?", (sub_id,)).fetchone()
@@ -985,6 +1027,48 @@ def create_alert_subscription(
     d["international_only"] = bool(d["international_only"])
     d["is_active"] = bool(d["is_active"])
     return d
+
+def mark_subscription_notified(sub_id: int):
+    init_db()
+    conn = get_connection()
+    now_str = datetime.now(timezone.utc).isoformat()
+    conn.cursor().execute("UPDATE alert_subscriptions SET last_notified_at = ? WHERE id = ?", (now_str, sub_id))
+    conn.commit()
+    conn.close()
+
+def unsubscribe_by_token(token: str) -> Optional[Dict[str, Any]]:
+    if not token:
+        return None
+    init_db()
+    conn = get_connection()
+    cursor = conn.cursor()
+    row = cursor.execute("SELECT * FROM alert_subscriptions WHERE unsubscribe_token = ?", (token,)).fetchone()
+    if not row:
+        conn.close()
+        return None
+    now_str = datetime.now(timezone.utc).isoformat()
+    cursor.execute(
+        "UPDATE alert_subscriptions SET is_active = 0, updated_at = ? WHERE id = ?",
+        (now_str, row["id"])
+    )
+    conn.commit()
+    updated = cursor.execute("SELECT * FROM alert_subscriptions WHERE id = ?", (row["id"],)).fetchone()
+    conn.close()
+    d = dict(updated)
+    d["remote_only"] = bool(d["remote_only"])
+    d["international_only"] = bool(d["international_only"])
+    d["is_active"] = bool(d["is_active"])
+    return d
+
+def mark_alert_matches_read(owner_id: str = "default") -> int:
+    init_db()
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("UPDATE alert_matches SET is_read = 1 WHERE owner_id = ? AND is_read = 0", (owner_id,))
+    updated = cursor.rowcount
+    conn.commit()
+    conn.close()
+    return updated
 
 def update_alert_subscription(sub_id: int, is_active: Optional[bool] = None, title: Optional[str] = None, owner_id: str = "default") -> Optional[Dict[str, Any]]:
     init_db()

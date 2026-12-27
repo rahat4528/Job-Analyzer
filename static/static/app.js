@@ -277,6 +277,7 @@ function restoreSearchParamsFromUrl() {
     const country = params.get("country");
     const workplace = params.get("workplace");
     const sort = params.get("sort");
+    const intern = params.get("internship_mode");
     if (q !== null) {
       const el = document.getElementById("global-search-input");
       if (el) el.value = q;
@@ -293,16 +294,23 @@ function restoreSearchParamsFromUrl() {
       const el = document.getElementById("filter-sort");
       if (el) el.value = sort;
     }
+    if (intern === "1" || intern === "true") {
+      const cb = document.getElementById("filter-internship-mode");
+      if (cb) cb.checked = true;
+      const btn = document.getElementById("btn-internship-mode");
+      if (btn) btn.classList.add("active");
+    }
   } catch (e) {}
 }
 
-function syncSearchParamsToUrl(query, country, workplace, sortBy) {
+function syncSearchParamsToUrl(query, country, workplace, sortBy, internshipMode = false) {
   try {
     const url = new URL(window.location.href);
     if (query) url.searchParams.set("q", query); else url.searchParams.delete("q");
     if (country && country !== "Worldwide") url.searchParams.set("country", country); else url.searchParams.delete("country");
     if (workplace && workplace !== "All") url.searchParams.set("workplace", workplace); else url.searchParams.delete("workplace");
     if (sortBy && sortBy !== "recent") url.searchParams.set("sort", sortBy); else url.searchParams.delete("sort");
+    if (internshipMode) url.searchParams.set("internship_mode", "1"); else url.searchParams.delete("internship_mode");
     window.history.replaceState({}, "", url.toString());
   } catch (e) {}
 }
@@ -361,6 +369,17 @@ function initEventListeners() {
 
   // Quick Trending Filter Chips
   document.querySelectorAll(".quick-chip").forEach(chip => {
+    if (chip.id === "btn-internship-mode") {
+      chip.addEventListener("click", () => {
+        const cb = document.getElementById("filter-internship-mode");
+        const nextState = cb ? !cb.checked : !chip.classList.contains("active");
+        if (cb) cb.checked = nextState;
+        chip.classList.toggle("active", nextState);
+        switchView("nav-tab-explorer", "view-explorer");
+        loadJobs();
+      });
+      return;
+    }
     chip.addEventListener("click", () => {
       const q = chip.getAttribute("data-query");
       document.getElementById("global-search-input").value = q;
@@ -512,10 +531,26 @@ function initEventListeners() {
   if (globalInput) globalInput.addEventListener("input", debouncedLoadJobs);
 
   // Filter Checkboxes
-  ["check-partners", "filter-visa-only", "filter-intl-only", "filter-eligible-only"].forEach(id => {
+  ["check-partners", "filter-internship-mode", "filter-visa-only", "filter-intl-only", "filter-eligible-only"].forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.addEventListener("change", () => loadJobs());
+    if (el) el.addEventListener("change", () => {
+      if (id === "filter-internship-mode") {
+        const heroBtn = document.getElementById("btn-internship-mode");
+        if (heroBtn) heroBtn.classList.toggle("active", el.checked);
+      }
+      loadJobs();
+    });
   });
+
+  const alertChannelSelect = document.getElementById("new-alert-channel");
+  const alertTargetInput = document.getElementById("new-alert-target");
+  if (alertChannelSelect && alertTargetInput) {
+    alertChannelSelect.addEventListener("change", () => {
+      alertTargetInput.style.display = alertChannelSelect.value === "none" ? "none" : "inline-block";
+    });
+  }
+  const btnEvalAlerts = document.getElementById("btn-evaluate-alerts");
+  if (btnEvalAlerts) btnEvalAlerts.addEventListener("click", handleEvaluateAlerts);
 
   // Category Tabs (Functional vs Special vs Global) - guarded if taxonomy card is not present
   const tabFunc = document.getElementById("tab-functional");
@@ -604,7 +639,7 @@ function initEventListeners() {
     btnMarkApplied.addEventListener("click", async () => {
       if (!currentApplyingJob) return;
       try {
-        await fetch("/api/global/tracker", {
+        await apiFetch("/api/global/tracker", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -629,7 +664,7 @@ function initEventListeners() {
     btnMarkPlanning.addEventListener("click", async () => {
       if (!currentApplyingJob) return;
       try {
-        await fetch("/api/global/tracker", {
+        await apiFetch("/api/global/tracker", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -694,9 +729,11 @@ async function loadJobs(refreshLive = false, offsetOverride = 0) {
   const skills = document.getElementById("input-skills").value.trim();
   const exp = document.getElementById("input-experience").value;
   const visaOnly = document.getElementById("filter-visa-only") ? document.getElementById("filter-visa-only").checked : false;
+  const internshipMode = document.getElementById("filter-internship-mode") ? document.getElementById("filter-internship-mode").checked : false;
+  const includeDemo = document.getElementById("check-partners") ? document.getElementById("check-partners").checked : false;
   const freshness = document.getElementById("filter-freshness") ? document.getElementById("filter-freshness").value : "";
 
-  syncSearchParamsToUrl(query, country, workplace, sortBy);
+  syncSearchParamsToUrl(query, country, workplace, sortBy, internshipMode);
 
   const params = new URLSearchParams();
   if (query) params.append("q", query);
@@ -707,6 +744,8 @@ async function loadJobs(refreshLive = false, offsetOverride = 0) {
   if (skills) params.append("skills", skills);
   if (exp) params.append("experience", exp);
   if (visaOnly) params.append("visa_sponsorship", "true");
+  if (internshipMode) params.append("internship_mode", "true");
+  if (includeDemo) params.append("demo", "true");
   if (freshness) params.append("freshness_days", freshness);
   if (refreshLive) params.append("refresh_live", "true");
 
@@ -1323,27 +1362,56 @@ async function openApplyFlowModal(jobId) {
   document.getElementById("apply-canonical-url-text").textContent = job ? job.apply_url : "Resolving canonical destination...";
 
   const proceedBtn = document.getElementById("btn-proceed-application");
-  proceedBtn.href = job ? job.apply_url : "#";
+  proceedBtn.href = job ? safeUrl(job.apply_url) : "#";
+
+  const trustBox = document.getElementById("trust-panel-container");
+  if (trustBox) {
+    trustBox.innerHTML = `<div style="font-size: 12px; color: var(--text-muted);">Loading trust verification, score breakdown, Dhaka timezone overlap, and canonical salary...</div>`;
+  }
 
   modal.classList.add("show");
 
   try {
-    const res = await fetch("/api/apply/resolve", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        job_id: jobId,
-        apply_url: job ? job.apply_url : "",
-        title: job ? job.title : "",
-        company: (job && job.company) ? job.company.name : "",
-        location: job ? (job.location || job.country) : "",
-        skills: skills,
-        source: job ? job.source : "Global"
-      })
-    });
+    const origin = document.getElementById("candidate-origin") ? document.getElementById("candidate-origin").value : "Bangladesh";
+    const skillsCsv = document.getElementById("input-skills") ? document.getElementById("input-skills").value.trim() : "";
+    const expVal = document.getElementById("input-experience") ? document.getElementById("input-experience").value : "3.0";
 
-    if (!res.ok) throw new Error("Could not resolve application flow");
-    const data = await res.json();
+    const detailUrl = `/api/jobs/${encodeURIComponent(jobId)}/detail?candidate_origin=${encodeURIComponent(origin)}&skills=${encodeURIComponent(skillsCsv)}&experience=${encodeURIComponent(expVal)}`;
+    const detailRes = await apiFetch(detailUrl);
+
+    let data = null;
+    if (detailRes.ok) {
+      const detail = await detailRes.json();
+      if (detail.job) {
+        currentApplyingJob = detail.job;
+        document.getElementById("apply-job-title").textContent = detail.job.title || "Job Application";
+        document.getElementById("apply-job-company").textContent = detail.job.company ? detail.job.company.name : "";
+        document.getElementById("apply-job-location").textContent = detail.job.location || detail.job.country || "";
+        document.getElementById("apply-job-salary").textContent = detail.job.salary ? detail.job.salary.raw_text : "Disclosed on portal";
+        const detSkills = detail.job.skills_required || [];
+        skillsContainer.innerHTML = detSkills.map(s => `<span class="skill-tag">${escapeHtml(s)}</span>`).join("");
+      }
+      renderTrustPanel(detail);
+      data = detail.application_flow;
+    }
+
+    if (!data) {
+      const res = await fetch("/api/apply/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          job_id: jobId,
+          apply_url: job ? job.apply_url : "",
+          title: job ? job.title : "",
+          company: (job && job.company) ? job.company.name : "",
+          location: job ? (job.location || job.country) : "",
+          skills: skills,
+          source: job ? job.source : "Global"
+        })
+      });
+      if (!res.ok) throw new Error("Could not resolve application flow");
+      data = await res.json();
+    }
     currentResolvedApply = data;
 
     // Platform Name & Title
@@ -1409,40 +1477,145 @@ async function openApplyFlowModal(jobId) {
 }
 
 
+// ==================== JOB DETAIL TRUST PANEL (2.3) ====================
+
+function renderTrustPanel(detail) {
+  const trustBox = document.getElementById("trust-panel-container");
+  if (!trustBox || !detail) return;
+  const tp = detail.trust_panel || {};
+  const sc = detail.score || {};
+  const job = detail.job || {};
+  const elig = tp.eligibility || {};
+  const sal = tp.salary_canonical || {};
+  const tz = tp.timezone_feasibility || {};
+  const tzSchedule = tz.schedule_projection || {};
+  const tzUi = tz.ui_render_data || {};
+
+  let salarySummary = "Negotiable / Not Disclosed";
+  if (sal.disclosed) {
+    const bdtPart = sal.monthly_bdt_min ? `৳${formatBDT(sal.monthly_bdt_min)}/mo (~৳${formatBDT(sal.annual_bdt_min)}/yr)` : "";
+    const usdPart = sal.annual_usd_min ? `$${Number(sal.annual_usd_min).toLocaleString()}/yr (~$${Number(sal.monthly_usd_min || 0).toLocaleString()}/mo)` : "";
+    salarySummary = [escapeHtml(sal.raw_text), bdtPart, usdPart].filter(Boolean).join(" · ");
+  }
+
+  const lastVer = tp.last_verified_at ? escapeHtml(new Date(tp.last_verified_at).toLocaleString()) : "Unknown";
+  const deadlineStr = tp.deadline ? escapeHtml(tp.deadline.split("T")[0]) : "Open";
+
+  const scoreBars = [
+    { label: "Profile", val: Math.round((sc.profile_match_score || 0) * 100) },
+    { label: "Salary", val: Math.round((sc.salary_score || 0) * 100) },
+    { label: "Recency", val: Math.round((sc.recency_score || 0) * 100) },
+    { label: "Employer", val: Math.round((sc.employer_score || 0) * 100) }
+  ].map(b => `
+    <div style="flex:1; min-width:85px;">
+      <div style="display:flex; justify-content:space-between; font-size:10.5px; color:#cbd5e1; margin-bottom:3px;">
+        <span>${b.label}</span><strong>${b.val}%</strong>
+      </div>
+      <div style="height:5px; background:rgba(255,255,255,0.08); border-radius:4px; overflow:hidden;">
+        <div style="width:${b.val}%; height:100%; background:linear-gradient(90deg, var(--accent-indigo), var(--accent-purple));"></div>
+      </div>
+    </div>
+  `).join("");
+
+  trustBox.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+      <strong style="font-size:12.5px; color:#fff;">🛡️ Job Detail &amp; Trust Panel</strong>
+      <span style="font-size:11px; color:var(--text-muted);">
+        Source: <strong style="color:#a5b4fc;">${escapeHtml(tp.source || job.source || "")}</strong> (${escapeHtml(tp.source_reliability || "")})
+        · Verified: ${lastVer} · Deadline: ${deadlineStr}
+        ${tp.is_sample ? ' · <span style="color:#fcd34d; font-weight:600;">Sample listing</span>' : ''}
+      </span>
+    </div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px;">${scoreBars}</div>
+    <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:8px; font-size:11.5px; margin-bottom:10px;">
+      <div style="background:rgba(255,255,255,0.03); padding:8px 10px; border-radius:6px;">
+        <div style="color:#94a3b8; font-weight:600; margin-bottom:2px;">Eligibility &amp; Policy (${escapeHtml(elig.remote_policy || "N/A")})</div>
+        <div style="color:${elig.is_eligible ? "#6ee7b7" : "#fda4af"};">${escapeHtml(elig.reason || "")}</div>
+        ${elig.remote_evidence ? `<div style="color:#94a3b8; font-size:10.5px; margin-top:3px;">Evidence: ${escapeHtml(elig.remote_evidence)}</div>` : ''}
+      </div>
+      <div style="background:rgba(255,255,255,0.03); padding:8px 10px; border-radius:6px;">
+        <div style="color:#94a3b8; font-weight:600; margin-bottom:2px;">Canonical Salary (BDT &amp; USD)</div>
+        <div style="color:#e2e8f0;">${salarySummary}</div>
+      </div>
+      <div style="background:rgba(255,255,255,0.03); padding:8px 10px; border-radius:6px;">
+        <div style="color:#94a3b8; font-weight:600; margin-bottom:2px;">Timezone Overlap (${escapeHtml(tz.feasibility_status || "N/A")})</div>
+        <div style="color:#e2e8f0;">${escapeHtml(tzSchedule.recommended_overlap_window_local || "")}</div>
+        <div style="color:#94a3b8; font-size:10.5px; margin-top:2px;">${escapeHtml(tzUi.plain_english_summary || "")}</div>
+      </div>
+    </div>
+    ${job.job_context ? `<div style="font-size:11.5px; color:#cbd5e1; line-height:1.45; max-height:95px; overflow-y:auto; background:rgba(0,0,0,0.2); padding:8px 10px; border-radius:6px;">${escapeHtml(job.job_context)}</div>` : ''}
+  `;
+}
+
 // ==================== ALERTS VIEW ====================
 
 async function loadAlertsView() {
   const container = document.getElementById("alerts-list-container");
+  const digestContainer = document.getElementById("alerts-digest-container");
   container.innerHTML = `<div class="loading-container" style="grid-column: 1/-1;"><div class="loader-spinner"></div><p style="margin-top: 10px;">Loading your active alerts...</p></div>`;
 
   try {
     const res = await apiFetch("/api/global/alerts");
     const data = await res.json();
     const alerts = data.alerts || [];
+    const matches = data.matches || [];
 
     document.getElementById("alerts-count").textContent = alerts.length;
 
     if (!alerts.length) {
       container.innerHTML = `<div style="grid-column: 1/-1; text-align: center; color: var(--text-muted); padding: 40px;">No alerts created yet. Create one above to save search criteria.</div>`;
-      return;
+    } else {
+      container.innerHTML = alerts.map(a => `
+        <div class="alert-card">
+          <div class="alert-card-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <span>${escapeHtml(a.title)}</span>
+            ${a.id ? `<button type="button" class="btn btn-secondary btn-xs" onclick="deleteAlertItem(${Number(a.id)})" title="Delete subscription">✕</button>` : ''}
+          </div>
+          <div class="alert-card-criteria">
+            <div><strong>Keywords:</strong> ${escapeHtml(a.query || 'Any')}</div>
+            <div><strong>Country Scope:</strong> ${escapeHtml(a.country || 'Worldwide')}</div>
+            <div><strong>Channel:</strong> ${escapeHtml(a.notify_channel || 'none')}${a.notify_target ? ` (${escapeHtml(a.notify_target)})` : ''}</div>
+            <div><strong>Status:</strong> <span style="color: ${a.is_active === false ? '#94a3b8' : '#6ee7b7'};">${a.is_active === false ? '⏸ Paused' : '● Active'}</span></div>
+          </div>
+        </div>
+      `).join("");
     }
 
-    container.innerHTML = alerts.map(a => `
-      <div class="alert-card">
-        <div class="alert-card-title" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <span>${escapeHtml(a.title)}</span>
-          ${a.id ? `<button type="button" class="btn btn-secondary btn-xs" onclick="deleteAlertItem(${Number(a.id)})" title="Delete subscription">✕</button>` : ''}
-        </div>
-        <div class="alert-card-criteria">
-          <div><strong>Keywords:</strong> ${escapeHtml(a.query || 'Any')}</div>
-          <div><strong>Country Scope:</strong> ${escapeHtml(a.country || 'Worldwide')}</div>
-          <div><strong>Remote Preference:</strong> ${a.remote_only ? 'Remote Only' : 'All Modes'}</div>
-          <div><strong>Status:</strong> <span style="color: ${a.is_active === false ? '#94a3b8' : '#6ee7b7'};">${a.is_active === false ? '⏸ Paused' : '● Saved Subscription'}</span></div>
-        </div>
-      </div>
-    `).join("");
+    if (digestContainer) {
+      if (!matches.length) {
+        digestContainer.innerHTML = `<div style="font-size: 12px; color: var(--text-muted);">No matched notifications yet. Click "Check Matches Now" to evaluate subscriptions.</div>`;
+      } else {
+        digestContainer.innerHTML = matches.slice(0, 15).map(m => `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; background:rgba(255,255,255,0.03); border:1px solid var(--border-subtle); border-radius:8px; padding:10px 12px; font-size:12px;">
+            <div>
+              <strong>${escapeHtml(m.title)}</strong> at ${escapeHtml(m.company)}
+              <div style="color:var(--text-muted); font-size:11px;">${escapeHtml(m.explanation || '')} · ${escapeHtml(m.salary || 'Negotiable')}</div>
+            </div>
+            <a href="${safeUrl(m.apply_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-xs">Apply ↗</a>
+          </div>
+        `).join("");
+      }
+    }
   } catch (err) {
     container.innerHTML = `<div style="grid-column: 1/-1; color: var(--accent-rose); text-align: center;">Failed to load alerts.</div>`;
+  }
+}
+
+async function handleEvaluateAlerts() {
+  const btn = document.getElementById("btn-evaluate-alerts");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await apiFetch("/api/global/alerts/evaluate", { method: "POST" });
+    const data = await res.json();
+    await loadAlertsView();
+    if (btn) {
+      btn.textContent = `Found ${Number(data.new_matches_count || 0)} new`;
+      setTimeout(() => { btn.textContent = "Check Matches Now"; }, 2500);
+    }
+  } catch (err) {
+    alert("Failed to evaluate alerts: " + err.message);
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -1459,6 +1632,8 @@ async function deleteAlertItem(subId) {
 async function handleCreateAlert() {
   const query = document.getElementById("new-alert-query").value.trim();
   const country = document.getElementById("new-alert-country").value;
+  const channel = document.getElementById("new-alert-channel") ? document.getElementById("new-alert-channel").value : "none";
+  const target = document.getElementById("new-alert-target") ? document.getElementById("new-alert-target").value.trim() : "";
   if (!query) {
     alert("Please enter a job title or skill keywords for the alert.");
     return;
@@ -1466,21 +1641,28 @@ async function handleCreateAlert() {
 
   const title = `Alert: ${query} (${country})`;
   try {
-    await apiFetch("/api/global/alerts", {
+    const res = await apiFetch("/api/global/alerts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         title: title,
         query: query,
         country: country,
-        remote_only: true
+        remote_only: true,
+        notify_channel: channel,
+        notify_target: target
       })
     });
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody.detail || "Invalid alert configuration");
+    }
     document.getElementById("new-alert-query").value = "";
+    if (document.getElementById("new-alert-target")) document.getElementById("new-alert-target").value = "";
     loadAlertsView();
     loadAlertsCount();
   } catch (err) {
-    alert("Failed to save alert: " + err);
+    alert("Failed to save alert: " + err.message);
   }
 }
 

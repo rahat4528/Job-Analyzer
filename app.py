@@ -6,7 +6,7 @@ import threading
 import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from fastapi import FastAPI, Query, HTTPException, Request, Header
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
@@ -19,9 +19,11 @@ from core.db import (
     search_global_jobs_with_diagnostics, get_country_explorer_stats,
     get_connection, row_to_normalized_job, get_job_by_id,
     list_alert_subscriptions, create_alert_subscription, update_alert_subscription,
-    delete_alert_subscription, list_alert_matches, backfill_experience_levels,
+    delete_alert_subscription, list_alert_matches, unsubscribe_by_token,
+    mark_alert_matches_read, backfill_experience_levels,
     expire_stale_jobs, VALID_TRACKER_STAGES
 )
+from core.notifier import evaluate_and_notify
 from core.source_registry import source_registry
 from ingestion.pipeline import ingestion_pipeline
 from core.normalizer import EXCHANGE_RATES_TO_USD, EXCHANGE_RATE_METADATA, evaluate_candidate_eligibility
@@ -168,6 +170,8 @@ class CreateAlertRequest(BaseModel):
     remote_only: bool = True
     international_only: bool = False
     experience_level: str = "Any"
+    notify_channel: Literal["none", "email", "telegram"] = "none"
+    notify_target: str = Field("", max_length=200)
 
 class UpdateAlertRequest(BaseModel):
     title: Optional[str] = Field(None, min_length=1, max_length=200)
@@ -334,6 +338,7 @@ def search_jobs(
     salary_currency: str = Query("BDT", description="Salary currency (BDT or USD)"),
     salary_period: str = Query("Monthly", description="Salary period (Monthly or Annual)"),
     demo: bool = Query(False, description="Include sample/demo listings (tagged is_sample=true)"),
+    internship_mode: bool = Query(False, description="Internship & Fresher mode (Internship/Entry/Junior, eligible for candidate_origin, deadline within 30 days)"),
     limit: int = Query(50, ge=1, le=200, description="Results per page (1-200)"),
     offset: int = Query(0, ge=0, le=10000, description="Pagination offset")
 ):
@@ -406,7 +411,8 @@ def search_jobs(
         limit=limit_val,
         offset=offset_val,
         include_sample=include_sample,
-        owner_id=owner_id
+        owner_id=owner_id,
+        internship_mode=bool(internship_mode)
     )
 
     # If general query has insufficient results, fetch live from aggregator
@@ -440,12 +446,16 @@ def search_jobs(
                     limit=limit_val,
                     offset=offset_val,
                     include_sample=include_sample,
-                    owner_id=owner_id
+                    owner_id=owner_id,
+                    internship_mode=bool(internship_mode)
                 )
                 live_refresh_status = "ok"
         except Exception as e:
             logger.warning(f"[SearchAPI] Live refresh failed for q='{q_val}': {e}")
             live_refresh_status = "failed"
+
+    if internship_mode:
+        results = [r for r in results if r.candidate_eligibility and r.candidate_eligibility.is_eligible]
 
     # Tally evaluated sources across matching pool
     sources_evaluated: Dict[str, int] = {}
@@ -465,12 +475,25 @@ def search_jobs(
     )
 
     ranked = scorer.rank_jobs(results, profile)
+    if internship_mode:
+        ranked.sort(key=lambda x: (
+            1 if x.job.experience_level == "Internship" else 0,
+            x.job.deadline.isoformat() if x.job.deadline else "9999-12-31",
+            -x.score.final_score
+        ), reverse=False)
+        # Put Internship first while keeping earliest deadline and highest score
+        ranked.sort(key=lambda x: (
+            1 if x.job.experience_level == "Internship" else 0,
+            x.score.final_score
+        ), reverse=True)
+
     return {
         "total": len(ranked),
-        "total_matches": diagnostics.get("total_matches", len(ranked)),
+        "total_matches": len(ranked) if internship_mode else diagnostics.get("total_matches", len(ranked)),
         "limit": limit_val,
         "offset": offset_val,
         "demo": include_sample,
+        "internship_mode": bool(internship_mode),
         "live_refresh": live_refresh_status,
         "query": q_val,
         "category_id": cat_id,
@@ -651,6 +674,12 @@ def create_global_alert(request: Request, payload: CreateAlertRequest):
     """Save a new user-defined job alert subscription in SQLite."""
     _check_rate_limit(request, "alerts_write", max_requests=30, window_seconds=60)
     owner_id = _resolve_owner_id(request)
+    target = (payload.notify_target or "").strip()
+    if payload.notify_channel == "email" and not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", target):
+        raise HTTPException(status_code=422, detail="Valid email address required for email notifications.")
+    if payload.notify_channel == "telegram" and not re.match(r"^-?\d{5,20}$", target):
+        raise HTTPException(status_code=422, detail="Valid numeric Telegram chat ID required for Telegram notifications.")
+
     sub = create_alert_subscription(
         title=payload.title,
         query=payload.query,
@@ -658,9 +687,157 @@ def create_global_alert(request: Request, payload: CreateAlertRequest):
         remote_only=payload.remote_only,
         international_only=payload.international_only,
         experience_level=payload.experience_level,
+        notify_channel=payload.notify_channel,
+        notify_target=target,
         owner_id=owner_id
     )
     return {"status": "success", "alert": sub}
+
+@app.post("/api/global/alerts/evaluate")
+def evaluate_global_alerts(request: Request, send_notifications: bool = Query(True)):
+    """Evaluate active subscriptions for this user, record new matches, and send configured digests."""
+    _check_rate_limit(request, "alerts_eval", max_requests=15, window_seconds=60)
+    owner_id = _resolve_owner_id(request)
+    base_url = str(request.base_url).rstrip("/")
+    summary = evaluate_and_notify(owner_id=owner_id, send_notifications=send_notifications, base_url=base_url)
+    return {"status": "success", "owner_id": owner_id, **summary}
+
+@app.get("/api/global/alerts/digest")
+def get_global_alert_digest(request: Request, mark_read: bool = Query(False)):
+    """Retrieve matched alert digest items for the user."""
+    owner_id = _resolve_owner_id(request)
+    matches = list_alert_matches(owner_id=owner_id, limit=50)
+    unread_count = len([m for m in matches if not m.get("is_read")])
+    if mark_read and unread_count:
+        mark_alert_matches_read(owner_id=owner_id)
+    return {"owner_id": owner_id, "unread_count": unread_count, "matches": matches}
+
+@app.get("/api/global/alerts/unsubscribe/{token}")
+def unsubscribe_global_alert(token: str):
+    """Pause/unsubscribe an alert subscription using its unique token."""
+    updated = unsubscribe_by_token(token)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Unsubscribe token not found")
+    return {"status": "unsubscribed", "subscription_id": updated["id"], "title": updated["title"], "is_active": updated["is_active"]}
+
+@app.get("/api/jobs/{job_id}/detail")
+def get_job_detail_with_trust_panel(
+    job_id: str,
+    candidate_origin: str = Query("Bangladesh", max_length=100),
+    candidate_timezone: str = Query("Asia/Dhaka", max_length=100),
+    skills: str = Query("", max_length=400),
+    experience: float = Query(3.0, ge=0.0, le=60.0)
+):
+    """
+    Job Detail Drawer + Trust Panel endpoint.
+    Returns full job description, eligibility + remote policy evidence, monthly + annual BDT/USD salary,
+    timezone overlap evaluation for Dhaka/candidate zone, score breakdown, source provenance, and ATS flow.
+    """
+    conn = get_connection()
+    row = conn.cursor().execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    job = row_to_normalized_job(row, candidate_origin)
+    skills_list = [s.strip() for s in skills.split(",") if s.strip()] if skills else []
+    profile = UserProfile(
+        candidate_origin_country=candidate_origin,
+        skills=skills_list,
+        experience_years=experience,
+        preferred_workplace_type=[job.workplace_type]
+    )
+    scored = scorer.score_job(job, profile)
+
+    country_to_tz = {
+        "United States": "America/New_York",
+        "Germany": "Europe/Berlin",
+        "United Kingdom": "Europe/London",
+        "India": "Asia/Kolkata",
+        "Singapore": "Asia/Singapore",
+        "Japan": "Asia/Tokyo",
+        "Australia": "Australia/Sydney",
+        "Canada": "America/Toronto",
+        "United Arab Emirates": "Asia/Dubai",
+        "Bangladesh": "Asia/Dhaka"
+    }
+    emp_tz = country_to_tz.get(job.country, "America/New_York")
+    try:
+        tz_eval = feasibility_engine.evaluate(
+            candidate_timezone=candidate_timezone,
+            flexibility_tier=FlexibilityTier.MODERATE_EVENING,
+            employer_timezone=emp_tz,
+            required_overlap_hours=4.0,
+            job_description_text=f"{job.title} {job.job_context}"
+        )
+    except ValueError:
+        tz_eval = feasibility_engine.evaluate(
+            candidate_timezone="Asia/Dhaka",
+            flexibility_tier=FlexibilityTier.MODERATE_EVENING,
+            employer_timezone=emp_tz,
+            required_overlap_hours=4.0
+        )
+
+    app_flow = None
+    try:
+        app_flow = apply_resolver.resolve_application(
+            job_id=job.id,
+            apply_url=job.apply_url,
+            job_title=job.title,
+            company_name=job.company.name,
+            location=job.location or job.country,
+            skills=job.skills_required,
+            job_source=job.source
+        ).model_dump()
+    except ValueError:
+        app_flow = None
+
+    ann_bdt_min = job.salary.salary_bdt_min
+    ann_bdt_max = job.salary.salary_bdt_max or ann_bdt_min
+    ann_usd_min = job.salary.salary_usd_min
+    ann_usd_max = job.salary.salary_usd_max or ann_usd_min
+
+    last_verified = (
+        (job.collected_at.isoformat() if job.collected_at else None)
+        or (job.updated_at.isoformat() if job.updated_at else None)
+        or (job.publish_date.isoformat() if job.publish_date else None)
+    )
+
+    return {
+        "job": job.model_dump(),
+        "score": scored.score.model_dump(),
+        "trust_panel": {
+            "source": job.source,
+            "source_reliability": job.source_reliability,
+            "is_sample": job.is_sample,
+            "last_verified_at": last_verified,
+            "deadline": job.deadline.isoformat() if job.deadline else None,
+            "eligibility": {
+                "is_eligible": job.candidate_eligibility.is_eligible,
+                "status": job.candidate_eligibility.status,
+                "reason": job.candidate_eligibility.reason,
+                "remote_policy": job.remote_eligibility.policy,
+                "remote_evidence": job.remote_eligibility.remote_evidence,
+                "visa_sponsorship": job.remote_eligibility.visa_sponsorship,
+            },
+            "salary_canonical": {
+                "disclosed": job.salary.disclosed,
+                "raw_text": job.salary.raw_text,
+                "currency": job.salary.currency,
+                "period": job.salary.period,
+                "monthly_bdt_min": round(ann_bdt_min / 12.0) if ann_bdt_min else None,
+                "monthly_bdt_max": round(ann_bdt_max / 12.0) if ann_bdt_max else None,
+                "annual_bdt_min": round(ann_bdt_min) if ann_bdt_min else None,
+                "annual_bdt_max": round(ann_bdt_max) if ann_bdt_max else None,
+                "monthly_usd_min": round(ann_usd_min / 12.0) if ann_usd_min else None,
+                "monthly_usd_max": round(ann_usd_max / 12.0) if ann_usd_max else None,
+                "annual_usd_min": round(ann_usd_min) if ann_usd_min else None,
+                "annual_usd_max": round(ann_usd_max) if ann_usd_max else None,
+            },
+            "timezone_feasibility": tz_eval,
+        },
+        "application_flow": app_flow
+    }
 
 @app.patch("/api/global/alerts/{sub_id}")
 def patch_global_alert(request: Request, sub_id: int, payload: UpdateAlertRequest):
