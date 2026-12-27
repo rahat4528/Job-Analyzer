@@ -23,6 +23,7 @@ OCCUPATION_SYNONYMS: Dict[str, List[str]] = {
     "c++ developer": [
         "c++ developer",
         "c++ software engineer",
+        "c++ software developer",
         "c++ engineer",
         "c++ backend engineer",
         "c++ systems engineer",
@@ -98,13 +99,13 @@ OCCUPATION_SYNONYMS: Dict[str, List[str]] = {
     ],
     "internship": [
         "internship",
+        "intern",
         "software engineer intern",
         "engineering intern",
         "summer intern",
         "graduate intern",
         "trainee",
-        "co-op",
-        "intern "
+        "co-op"
     ],
     "data engineer": [
         "data engineer",
@@ -140,30 +141,54 @@ OCCUPATION_SYNONYMS: Dict[str, List[str]] = {
     ]
 }
 
+KEYWORD_ALIASES: Dict[str, List[str]] = {
+    "intern": ["intern", "internship", "trainee", "co-op"],
+    "c++": ["c++", "cpp"],
+    "c#": ["c#", "csharp"],
+    "ml": ["ml", "machine learning"],
+    "ai": ["ai", "artificial intelligence"],
+    "js": ["js", "javascript"],
+    "ts": ["ts", "typescript"],
+    "k8s": ["k8s", "kubernetes"],
+}
+
 def normalize_search_query(query: str) -> List[str]:
     """
-    Expands query using deliberate occupation taxonomy when a match is found.
-    If no specific taxonomy matches, returns the original normalized query token.
+    Expands query using deliberate occupation taxonomy when a full occupation phrase matches,
+    without letting short generic tokens like 'developer' or 'java' hijack unrelated phrases.
     """
     if not query:
         return []
-    
+
     clean_q = re.sub(r"[^\w\s\+\#/-]", " ", query).strip().lower()
     clean_q = re.sub(r"\s+", " ", clean_q)
     if not clean_q:
         return []
-    
-    # Direct match in taxonomy
-    for key, synonyms in OCCUPATION_SYNONYMS.items():
-        if key in clean_q or clean_q in key:
-            # Found exact or substring occupation match
-            return synonyms
 
-    # Partial / phrase match check
+    # Exact alias for short keywords
+    if clean_q in KEYWORD_ALIASES:
+        return list(KEYWORD_ALIASES[clean_q])
+
+    # Exact key match or full occupation phrase match (never match clean_q as a bare substring of a longer key)
     for key, synonyms in OCCUPATION_SYNONYMS.items():
-        tokens = key.split()
-        if all(token in clean_q for token in tokens):
-            return synonyms
-            
-    # Default: return the clean query itself as a single term
+        if clean_q == key or key in clean_q:
+            out = [clean_q]
+            for s in synonyms:
+                s_clean = s.strip()
+                if s_clean and s_clean not in out:
+                    out.append(s_clean)
+            return out
+
+    # Phrase token match (e.g. "senior c++ developer" contains all tokens of "c++ developer")
+    q_tokens = set(clean_q.split())
+    for key, synonyms in OCCUPATION_SYNONYMS.items():
+        key_tokens = set(key.split())
+        if len(key_tokens) >= 2 and key_tokens.issubset(q_tokens):
+            out = [clean_q]
+            for s in synonyms:
+                s_clean = s.strip()
+                if s_clean and s_clean not in out:
+                    out.append(s_clean)
+            return out
+
     return [clean_q]

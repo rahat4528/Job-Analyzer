@@ -36,7 +36,7 @@ def test_search_live_refresh_rare_query_no_crash(monkeypatch):
     assert res.status_code == 200
     data = res.json()
     assert called["flag"] is True
-    assert data["live_refresh"] in ("ok", "not_needed")
+    assert data["live_refresh"] in ("ok", "triggered_0_found")
 
 
 def test_search_employment_type_filter():

@@ -7,6 +7,7 @@ from typing import List, Optional, Dict
 from datetime import datetime, timezone
 from core.models import NormalizedJob, CompanyInfo
 from core.normalizer import parse_salary, parse_experience, parse_date, classify_company_tier, clean_html, classify_experience_level
+from core.resume_parser import extract_skills_from_text
 
 API_ENDPOINT = "https://api.bdjobs.com/Jobs/api/JobSearch/GetJobSearch"
 
@@ -120,6 +121,8 @@ class BDJobsClient:
                     
                     ctx = clean_html(item.get('jobContext', ''))
                     exp_lvl = classify_experience_level(exp_info, title, ctx)
+                    extracted_skills = extract_skills_from_text(f"{title} {ctx}")
+                    loc_str = item.get('location', 'Dhaka, Bangladesh') or 'Dhaka, Bangladesh'
 
                     normalized_jobs.append(NormalizedJob(
                         id=f"bdjobs-{job_id}",
@@ -129,7 +132,10 @@ class BDJobsClient:
                         category_id=category_id,
                         category_name=cat_info['name'],
                         category_type=cat_info['type'],
-                        location=item.get('location', 'Bangladesh'),
+                        country="Bangladesh",
+                        city=loc_str.split(',')[0].strip() if loc_str else "Dhaka",
+                        location=loc_str,
+                        region="Asia-Pacific",
                         publish_date=pub_date,
                         deadline=dead_date,
                         experience=exp_info,
@@ -137,6 +143,7 @@ class BDJobsClient:
                         salary=salary_info,
                         job_type=item.get('JobType', 'FullTime'),
                         vacancies=int(item.get('Vacancies') or 1),
+                        skills_required=extracted_skills[:8],
                         job_context=ctx,
                         apply_url=apply_url
                     ))

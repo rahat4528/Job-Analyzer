@@ -9,7 +9,8 @@ from contextlib import asynccontextmanager
 from typing import List, Optional, Dict, Any, Literal
 from fastapi import FastAPI, Query, HTTPException, Request, Header
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
 
 from core.models import UserProfile, ScoringWeights, ScoredJob, NormalizedJob
@@ -21,8 +22,9 @@ from core.db import (
     list_alert_subscriptions, create_alert_subscription, update_alert_subscription,
     delete_alert_subscription, list_alert_matches, unsubscribe_by_token,
     mark_alert_matches_read, backfill_experience_levels,
-    expire_stale_jobs, get_bangladesh_market_analytics,
-    get_company_live_openings, VALID_TRACKER_STAGES
+    backfill_salaries_and_regions, expire_stale_jobs,
+    get_bangladesh_market_analytics, get_company_live_openings,
+    VALID_TRACKER_STAGES
 )
 from core.notifier import evaluate_and_notify
 from core.resume_parser import parse_resume_text, analyze_job_skill_gap
@@ -86,36 +88,71 @@ def _require_admin_key(x_admin_key: Optional[str]):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Admin-Key.")
 
 def _background_boot_seed():
-    try:
-        conn = get_connection()
-        db_count = conn.cursor().execute("SELECT count(*) FROM jobs WHERE COALESCE(is_sample, 0) = 0").fetchone()[0]
-        conn.close()
-        if db_count < 200:
-            logger.info("[BootSeed] Starting background live job ingestion...")
-            summary = ingestion_pipeline.run_pipeline(limit_per_source=25, max_workers=6)
-            expire_stale_jobs()
-            backfill_experience_levels()
-            logger.info(f"[BootSeed] Background ingestion complete: {summary}")
-    except Exception as e:
-        logger.warning(f"[BootSeed] Background seed error: {e}")
+    with _BOOT_LOCK:
+        try:
+            conn = get_connection()
+            db_count = conn.cursor().execute("SELECT count(*) FROM jobs WHERE COALESCE(is_sample, 0) = 0").fetchone()[0]
+            conn.close()
+            if db_count < 50:
+                logger.info("[BootSeed] Starting background live job ingestion...")
+                summary = ingestion_pipeline.run_pipeline(limit_per_source=25, max_workers=6)
+                expire_stale_jobs()
+                backfill_experience_levels()
+                backfill_salaries_and_regions()
+                logger.info(f"[BootSeed] Background ingestion complete: {summary}")
+        except Exception as e:
+            logger.warning(f"[BootSeed] Background seed error: {e}")
 
 @asynccontextmanager
 async def lifespan(app_instance: FastAPI):
     init_db()
     try:
         backfill_experience_levels()
+        backfill_salaries_and_regions()
     except Exception as e:
-        logger.warning(f"[Startup] Experience backfill skipped: {e}")
+        logger.warning(f"[Startup] DB backfill skipped: {e}")
     if os.environ.get("JOB_ANALYZER_TESTING") != "1" and os.environ.get("JOB_ANALYZER_DISABLE_BOOT_INGEST") != "1":
         t = threading.Thread(target=_background_boot_seed, daemon=True)
         t.start()
     yield
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+_VERSION_FILE = os.path.join(BASE_DIR, "VERSION")
+try:
+    with open(_VERSION_FILE, "r", encoding="utf-8") as _vf:
+        APP_VERSION = _vf.read().strip() or "4.1.0"
+except Exception:
+    APP_VERSION = "4.1.0"
+
+_DISABLE_DOCS = os.environ.get("DISABLE_PUBLIC_DOCS", "0") == "1"
+_BOOT_LOCK = threading.Lock()
+_REFRESH_LOCK = threading.Lock()
+_REFRESH_CACHE: Dict[str, float] = {}
+_REFRESH_TTL_SECONDS = 300
+
 app = FastAPI(
     title="AI Job Market Analytics & Global Career Intelligence",
-    version="4.0.0",
+    version=APP_VERSION,
+    docs_url=None if _DISABLE_DOCS else "/docs",
+    redoc_url=None if _DISABLE_DOCS else "/redoc",
+    openapi_url=None if _DISABLE_DOCS else "/openapi.json",
     lifespan=lifespan
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self' https: data: blob: 'unsafe-inline' 'unsafe-eval'; img-src 'self' https: data: blob:; frame-ancestors 'none';"
+    )
+    return response
 
 app.add_middleware(
     CORSMiddleware,
@@ -125,7 +162,6 @@ app.add_middleware(
     allow_headers=["Content-Type", "X-User-Id", "X-Admin-Key"],
 )
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TAXONOMY_PATH = os.path.join(BASE_DIR, "data", "taxonomy.json")
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 ALERTS_PATH = os.path.join(BASE_DIR, "data", "alerts.json")
@@ -295,14 +331,113 @@ def evaluate_job_timezone_feasibility(
 
 # ==================== GLOBAL DISCOVERY ENDPOINTS ====================
 
+def _slim_scored_dicts(ranked: List[ScoredJob], max_ctx: int = 350) -> List[Dict[str, Any]]:
+    """Serialize ScoredJob list while truncating verbose job descriptions for lean list payloads."""
+    out: List[Dict[str, Any]] = []
+    for r in ranked:
+        d = r.model_dump()
+        ctx = d.get("job", {}).get("job_context")
+        if isinstance(ctx, str) and len(ctx) > max_ctx:
+            d["job"]["job_context"] = ctx[:max_ctx].rstrip() + "..."
+        out.append(d)
+    return out
+
+
+def _build_demo_sample_jobs(
+    q_val: Optional[str],
+    country_val: Optional[str],
+    cat_id: Optional[int],
+    workplace_val: Optional[str],
+    limit_val: int,
+) -> List[NormalizedJob]:
+    """Build deterministic in-memory sample listings strictly when ?demo=true is active."""
+    sample_pool: List[NormalizedJob] = []
+    try:
+        curated = CuratedCompaniesConnector().fetch_jobs(
+            query=q_val,
+            country=country_val,
+            remote_only=(workplace_val == "Remote"),
+            limit=max(10, min(limit_val, 30)),
+        )
+        sample_pool.extend(curated)
+    except Exception:
+        pass
+    if not country_val or country_val.lower() in {"bangladesh", "worldwide", "all"}:
+        try:
+            partners = fetch_all_partner_jobs()
+            for pj in partners:
+                if cat_id and pj.category_id != cat_id:
+                    continue
+                if workplace_val and pj.workplace_type != workplace_val:
+                    continue
+                if q_val:
+                    ql = q_val.lower()
+                    hay = f"{pj.title} {pj.company.name} {' '.join(pj.skills_required)}".lower()
+                    if ql not in hay:
+                        continue
+                sample_pool.append(pj)
+        except Exception:
+            pass
+    for sj in sample_pool:
+        sj.is_sample = True
+    return sample_pool[:20]
+
+
+def _reconcile_source_health() -> tuple[Dict[str, Any], List[Dict[str, str]]]:
+    """Align /api/global/search source_health with source_registry ground truth."""
+    summary = source_registry.get_health_summary()
+    health: Dict[str, Any] = {
+        "_summary": {
+            "total_registered_sources": summary["total_registered_sources"],
+            "active_sources_count": summary["active_sources_count"],
+            "partial_sources_count": summary["partial_sources_count"],
+            "unavailable_sources_count": summary["unavailable_sources_count"],
+            "error_sources_count": summary["error_sources_count"],
+        }
+    }
+    unavail_list: List[Dict[str, str]] = []
+    agg_health = global_aggregator.get_source_health()
+    for s in source_registry.get_all_sources():
+        key = s.name
+        if s.status in ("ACTIVE", "PARTIAL"):
+            health[key] = {
+                "status": "online" if s.status == "ACTIVE" else "partial",
+                "message": f"{s.jobs_found} jobs indexed" if s.jobs_found else "Active feed",
+            }
+        elif key in agg_health and agg_health[key].get("status") == "online":
+            health[key] = agg_health[key]
+        else:
+            health[key] = {
+                "status": "unavailable" if s.status == "UNAVAILABLE" else s.status.lower(),
+                "message": s.last_error or "Not enabled in live crawler runtime",
+            }
+            unavail_list.append({
+                "source": key,
+                "reason": s.last_error or "Feed not active in current environment",
+            })
+    return health, unavail_list
+
+
 @app.get("/api/sources/health")
 def get_sources_health():
     """
     Developer & Admin Source Health Diagnostic Dashboard.
-    Reports real health status, jobs retrieved, deduplicated, and error messages
-    across all registered sources grouped into the 7 official UI categories.
+    Reports real health status, jobs retrieved, deduplicated, and live DB counts.
     """
-    return source_registry.get_health_summary()
+    summary = source_registry.get_health_summary()
+    try:
+        conn = get_connection()
+        live_db_count = conn.cursor().execute(
+            "SELECT COUNT(*) FROM jobs WHERE COALESCE(is_sample, 0) = 0"
+        ).fetchone()[0]
+        conn.close()
+    except Exception:
+        live_db_count = 0
+    summary["live_db_jobs_count"] = live_db_count
+    summary["count_note"] = (
+        "total_jobs_ingested counts cumulative raw records fetched across crawler runs before cross-source deduplication and deadline expiry; live_db_jobs_count is the active deduplicated catalog."
+    )
+    return summary
 
 @app.post("/api/ingest/run")
 def run_ingestion_job(
@@ -420,44 +555,74 @@ def search_jobs(
         internship_mode=bool(internship_mode)
     )
 
-    # If general query has insufficient results, fetch live from aggregator
-    if q_val and len(results) < 5 and refresh_live:
-        try:
-            live_jobs = global_aggregator.fetch_all(
-                query=q_val,
-                country=country_val,
-                include_sample=include_sample,
-                limit_per_source=25
-            )
-            if live_jobs:
-                upsert_jobs(live_jobs)
-                results, diagnostics = search_global_jobs_with_diagnostics(
-                    q=q_val,
-                    category_id=cat_id,
+    # If query returned 0 results (or live refresh forced), run TTL-cached live fetch
+    if q_val and (len(results) == 0 or refresh_live):
+        allow_auto = (
+            refresh_live
+            or os.environ.get("JOB_ANALYZER_TESTING") != "1"
+            or os.environ.get("JOB_ANALYZER_ALLOW_AUTO_REFRESH") == "1"
+        )
+        cache_key = f"{q_val.strip().lower()}|{(country_val or '').strip().lower()}|{cat_id or ''}"
+        now_ts = time.time()
+        with _REFRESH_LOCK:
+            last_ts = _REFRESH_CACHE.get(cache_key, 0.0)
+            is_fresh_cache = (not refresh_live) and ((now_ts - last_ts) < _REFRESH_TTL_SECONDS)
+            if not is_fresh_cache and allow_auto:
+                _REFRESH_CACHE[cache_key] = now_ts
+
+        if is_fresh_cache and len(results) == 0:
+            live_refresh_status = "cached_empty"
+        elif not allow_auto and len(results) == 0:
+            live_refresh_status = "skipped_in_test"
+        elif allow_auto:
+            try:
+                live_jobs = global_aggregator.fetch_all(
+                    query=q_val,
                     country=country_val,
-                    workplace_type=workplace_val,
-                    remote_policy=remote_policy_val,
-                    experience_level=exp_lvl_val,
-                    employment_type=emp_type_val,
-                    visa_sponsorship=visa_val,
-                    candidate_origin=cand_origin_val,
-                    sort_by=sort_by_val,
-                    source=source_val,
-                    freshness_days=freshness_days,
-                    min_salary=min_sal_val,
-                    max_salary=max_sal_val,
-                    salary_currency=sal_curr_val,
-                    salary_period=sal_per_val,
-                    limit=limit_val,
-                    offset=offset_val,
                     include_sample=include_sample,
-                    owner_id=owner_id,
-                    internship_mode=bool(internship_mode)
+                    limit_per_source=25
                 )
-                live_refresh_status = "ok"
-        except Exception as e:
-            logger.warning(f"[SearchAPI] Live refresh failed for q='{q_val}': {e}")
-            live_refresh_status = "failed"
+                if live_jobs:
+                    upsert_jobs([j for j in live_jobs if not j.is_sample])
+                    results, diagnostics = search_global_jobs_with_diagnostics(
+                        q=q_val,
+                        category_id=cat_id,
+                        country=country_val,
+                        workplace_type=workplace_val,
+                        remote_policy=remote_policy_val,
+                        experience_level=exp_lvl_val,
+                        employment_type=emp_type_val,
+                        visa_sponsorship=visa_val,
+                        candidate_origin=cand_origin_val,
+                        sort_by=sort_by_val,
+                        source=source_val,
+                        freshness_days=freshness_days,
+                        min_salary=min_sal_val,
+                        max_salary=max_sal_val,
+                        salary_currency=sal_curr_val,
+                        salary_period=sal_per_val,
+                        limit=limit_val,
+                        offset=offset_val,
+                        include_sample=include_sample,
+                        owner_id=owner_id,
+                        internship_mode=bool(internship_mode)
+                    )
+                    live_refresh_status = "ok" if results else "triggered_0_found"
+                else:
+                    live_refresh_status = "triggered_0_found"
+            except Exception as e:
+                logger.warning(f"[SearchAPI] Live refresh failed for q='{q_val}': {e}")
+                live_refresh_status = "failed"
+
+    demo_added = 0
+    if include_sample and offset_val == 0 and not internship_mode:
+        existing_ids = {r.id for r in results}
+        demo_jobs = _build_demo_sample_jobs(q_val, country_val, cat_id, workplace_val, limit_val)
+        for dj in demo_jobs:
+            if dj.id not in existing_ids:
+                results.append(dj)
+                existing_ids.add(dj.id)
+                demo_added += 1
 
     if internship_mode:
         results = [r for r in results if r.candidate_eligibility and r.candidate_eligibility.is_eligible]
@@ -492,9 +657,14 @@ def search_jobs(
             x.score.final_score
         ), reverse=True)
 
+    reconciled_health, reconciled_unavail = _reconcile_source_health()
+    base_total = len(ranked) if internship_mode else diagnostics.get("total_matches", len(ranked))
+    if demo_added:
+        base_total += demo_added
+
     return {
         "total": len(ranked),
-        "total_matches": len(ranked) if internship_mode else diagnostics.get("total_matches", len(ranked)),
+        "total_matches": base_total,
         "limit": limit_val,
         "offset": offset_val,
         "demo": include_sample,
@@ -505,10 +675,10 @@ def search_jobs(
         "country": country_val or "All Countries",
         "candidate_origin": cand_origin_val,
         "sources_evaluated": sources_evaluated,
-        "source_health": global_aggregator.get_source_health(),
-        "unavailable_sources": global_aggregator.get_unavailable_sources(),
+        "source_health": reconciled_health,
+        "unavailable_sources": reconciled_unavail,
         "search_diagnostics": diagnostics,
-        "results": [r.model_dump() for r in ranked]
+        "results": _slim_scored_dicts(ranked)
     }
 
 VALID_REMOTE_REGIONS = {
@@ -556,7 +726,7 @@ def get_remote_jobs(
         "total": len(ranked),
         "region_filter": region,
         "candidate_origin": candidate_origin,
-        "results": [r.model_dump() for r in ranked]
+        "results": _slim_scored_dicts(ranked)
     }
 
 @app.get("/api/global/countries")
@@ -576,13 +746,25 @@ def get_recommendations(
     """Personalized job recommendations evaluating eligible jobs across the live catalog."""
     skills_list = [s.strip() for s in skills.split(",") if s.strip()]
 
-    # Query broader pool (up to 200 per slice, prioritizing fresher/internship if applicable)
+    # Query skill-targeted matches first so requested skills aren't missed by top-200 slice
     is_student_or_fresher = experience <= 1.0 or any(k in education.lower() for k in ["student", "fresh", "beginner", "intern"])
-    pool_jobs = search_global_jobs(candidate_origin=candidate_origin, limit=200)
+    pool_jobs: List[NormalizedJob] = []
+    seen_ids = set()
+
+    for sk in skills_list[:5]:
+        for sj in search_global_jobs(q=sk, candidate_origin=candidate_origin, limit=80):
+            if sj.id not in seen_ids:
+                pool_jobs.append(sj)
+                seen_ids.add(sj.id)
+
+    for pj in search_global_jobs(candidate_origin=candidate_origin, limit=200):
+        if pj.id not in seen_ids:
+            pool_jobs.append(pj)
+            seen_ids.add(pj.id)
+
     if is_student_or_fresher:
         entry_jobs = search_global_jobs(candidate_origin=candidate_origin, experience_level="Entry Level", limit=100)
         intern_jobs = search_global_jobs(candidate_origin=candidate_origin, experience_level="Internship", limit=100)
-        seen_ids = {j.id for j in pool_jobs}
         for ej in entry_jobs + intern_jobs:
             if ej.id not in seen_ids:
                 pool_jobs.append(ej)
@@ -598,12 +780,24 @@ def get_recommendations(
 
     ranked = scorer.rank_jobs(pool_jobs, profile)
 
-    if is_student_or_fresher:
-        ranked.sort(key=lambda x: (
-            1 if x.job.experience_level in ["Internship", "Entry Level", "Junior"] else 0,
-            1 if x.job.candidate_eligibility.is_eligible else 0,
-            x.score.final_score
-        ), reverse=True)
+    def _skill_hit_count(job_obj: NormalizedJob) -> int:
+        if not skills_list:
+            return 0
+        hay = f"{job_obj.title} {' '.join(job_obj.skills_required or [])} {job_obj.job_context}".lower()
+        hits = 0
+        for sk in skills_list:
+            sk_l = sk.lower()
+            pat = r"(?<![a-z0-9_+#])" + re.escape(sk_l) + r"(?![a-z0-9_+#])"
+            if re.search(pat, hay):
+                hits += 1
+        return hits
+
+    ranked.sort(key=lambda x: (
+        _skill_hit_count(x.job),
+        1 if (is_student_or_fresher and x.job.experience_level in ["Internship", "Entry Level", "Junior"]) else 0,
+        1 if x.job.candidate_eligibility.is_eligible else 0,
+        x.score.final_score
+    ), reverse=True)
 
     return {
         "candidate_profile": {
@@ -614,7 +808,7 @@ def get_recommendations(
         },
         "total_evaluated": len(pool_jobs),
         "total_recommendations": len(ranked),
-        "results": [r.model_dump() for r in ranked[:25]]
+        "results": _slim_scored_dicts(ranked[:25])
     }
 
 @app.get("/api/global/tracker")
@@ -958,7 +1152,7 @@ def get_ranked_jobs(
         "data_freshness": data_freshness,
         "weights_applied": norm_weights.model_dump(),
         "total_evaluated": len(ranked),
-        "results": [r.model_dump() for r in ranked]
+        "results": _slim_scored_dicts(ranked)
     }
 
 @app.post("/api/ingest/linkedin")
@@ -1156,6 +1350,52 @@ def list_companies(
 
         filtered.append(c)
 
+    # When searching by query, also include distinct live employers from DB if not already in curated list
+    if q and q.strip():
+        seen_names = {c.get("name", "").lower() for c in filtered}
+        try:
+            conn = get_connection()
+            live_rows = conn.cursor().execute(
+                """
+                SELECT company_name,
+                       MAX(location) AS sample_location,
+                       MAX(workplace_type) AS sample_workplace,
+                       MAX(remote_policy) AS sample_policy,
+                       MAX(category_name) AS sample_industry,
+                       COUNT(*) AS open_count
+                FROM jobs
+                WHERE COALESCE(is_sample, 0) = 0
+                  AND LOWER(company_name) LIKE ?
+                GROUP BY LOWER(company_name)
+                ORDER BY open_count DESC
+                LIMIT 25
+                """,
+                (f"%{q.strip().lower()}%",)
+            ).fetchall()
+            conn.close()
+            for r in live_rows:
+                cname = (r["company_name"] or "").strip()
+                if not cname or cname.lower() in seen_names:
+                    continue
+                if industry and industry.lower() not in (r["sample_industry"] or "").lower():
+                    continue
+                if remote_only and r["sample_workplace"] != "Remote":
+                    continue
+                filtered.append({
+                    "name": cname,
+                    "industry": r["sample_industry"] or "Technology",
+                    "location": r["sample_location"] or "Global",
+                    "workplace_type": r["sample_workplace"] or "Hybrid",
+                    "remote_policy": r["sample_policy"] or "Regional",
+                    "salary_range": "Market Competitive",
+                    "typical_roles": [],
+                    "live_openings_count": r["open_count"],
+                    "source": "live_catalog",
+                })
+                seen_names.add(cname.lower())
+        except Exception:
+            pass
+
     if sort_by == "salary_desc":
         filtered.sort(key=lambda x: _extract_max_salary_usd(x.get("salary_range", "")), reverse=True)
     elif sort_by == "name":
@@ -1169,23 +1409,38 @@ def list_companies(
 @app.get("/api/companies/{company_name}")
 def get_company_detail(company_name: str):
     """2.9 Company profile page with real live openings from SQLite (no sample postings)."""
-    if not os.path.exists(COMPANIES_PATH):
-        raise HTTPException(status_code=404, detail="Company directory unavailable")
-    try:
-        with open(COMPANIES_PATH, "r", encoding="utf-8") as f:
-            comps = json.load(f)
-    except Exception:
-        comps = []
+    comps = []
+    if os.path.exists(COMPANIES_PATH):
+        try:
+            with open(COMPANIES_PATH, "r", encoding="utf-8") as f:
+                comps = json.load(f)
+        except Exception:
+            comps = []
 
     target = company_name.strip().lower()
     matched = next(
         (c for c in comps if c.get("name", "").lower() == target or c.get("name", "").lower().replace(" ", "-") == target),
         None
     )
-    if not matched:
+
+    lookup_name = matched["name"] if matched else company_name.strip()
+    live_jobs = get_company_live_openings(lookup_name, limit=25)
+    if not matched and not live_jobs:
         raise HTTPException(status_code=404, detail=f"Company '{company_name}' not found")
 
-    live_jobs = get_company_live_openings(matched["name"], limit=25)
+    if not matched:
+        first = live_jobs[0]
+        matched = {
+            "name": first.company.name,
+            "industry": first.category_name or "Technology",
+            "location": first.location or first.country,
+            "workplace_type": first.workplace_type,
+            "remote_policy": first.remote_eligibility.policy,
+            "salary_range": "See live openings",
+            "typical_roles": sorted({j.title for j in live_jobs})[:5],
+            "source": "live_catalog",
+        }
+
     return {
         "company": matched,
         "live_openings_count": len(live_jobs),
@@ -1209,10 +1464,7 @@ def serve_root_styles():
         return FileResponse(
             css_path,
             media_type="text/css; charset=utf-8",
-            headers={
-                "Cache-Control": "public, max-age=86400",
-                "Access-Control-Allow-Origin": "*"
-            }
+            headers={"Cache-Control": "public, max-age=86400"}
         )
     raise HTTPException(status_code=404, detail="styles.css not found")
 
@@ -1223,10 +1475,7 @@ def serve_root_app():
         return FileResponse(
             js_path,
             media_type="application/javascript; charset=utf-8",
-            headers={
-                "Cache-Control": "public, max-age=86400",
-                "Access-Control-Allow-Origin": "*"
-            }
+            headers={"Cache-Control": "public, max-age=86400"}
         )
     raise HTTPException(status_code=404, detail="app.js not found")
 
@@ -1237,10 +1486,7 @@ def serve_root_autocomplete():
         return FileResponse(
             js_path,
             media_type="application/javascript; charset=utf-8",
-            headers={
-                "Cache-Control": "public, max-age=86400",
-                "Access-Control-Allow-Origin": "*"
-            }
+            headers={"Cache-Control": "public, max-age=86400"}
         )
     raise HTTPException(status_code=404, detail="autocomplete.js not found")
 
@@ -1251,12 +1497,21 @@ def serve_root_bookmarklet():
         return FileResponse(
             js_path,
             media_type="application/javascript; charset=utf-8",
-            headers={
-                "Cache-Control": "public, max-age=86400",
-                "Access-Control-Allow-Origin": "*"
-            }
+            headers={"Cache-Control": "public, max-age=86400"}
         )
     raise HTTPException(status_code=404, detail="bookmarklet.js not found")
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+def serve_robots_txt():
+    return (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /api/\n"
+        "Disallow: /docs\n"
+        "Disallow: /redoc\n"
+        "Disallow: /openapi.json\n"
+    )
 
 @app.get("/api/analytics/ai-market")
 def get_ai_market_analytics():
@@ -1308,12 +1563,9 @@ def serve_dashboard():
         return FileResponse(
             index_file,
             media_type="text/html; charset=utf-8",
-            headers={
-                "Cache-Control": "no-cache, must-revalidate",
-                "Access-Control-Allow-Origin": "*"
-            }
+            headers={"Cache-Control": "no-cache, must-revalidate"}
         )
-    return JSONResponse({"status": "AI Job Market Analytics API active."})
+    return JSONResponse({"status": "AI Job Market Analytics API active.", "version": APP_VERSION})
 
 @app.api_route("/healthz", methods=["GET", "HEAD"])
 def healthz():
@@ -1322,7 +1574,13 @@ def healthz():
         db_jobs = conn.cursor().execute("SELECT COUNT(*) FROM jobs WHERE COALESCE(is_sample, 0) = 0").fetchone()[0]
         conn.close()
         active_sources = len(source_registry.get_active_sources())
-        return {"status": "healthy", "db_ok": True, "live_jobs_count": db_jobs, "active_sources": active_sources}
+        return {
+            "status": "healthy",
+            "version": APP_VERSION,
+            "db_ok": True,
+            "live_jobs_count": db_jobs,
+            "active_sources": active_sources,
+        }
     except Exception as e:
         return JSONResponse(status_code=503, content={"status": "unhealthy", "db_ok": False, "error": str(e)})
 

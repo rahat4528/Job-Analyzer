@@ -22,6 +22,17 @@ from core.normalizer import (
     parse_salary, parse_experience, classify_experience_level,
     normalize_location, classify_remote_policy, evaluate_candidate_eligibility
 )
+from core.resume_parser import extract_skills_from_text
+
+def _merge_skills(explicit: List[str], title: str, text: str) -> List[str]:
+    merged: List[str] = []
+    seen = set()
+    for s in list(explicit or []) + extract_skills_from_text(f"{title} {text}"):
+        s_clean = str(s).strip()
+        if s_clean and s_clean.lower() not in seen:
+            merged.append(s_clean)
+            seen.add(s_clean.lower())
+    return merged[:10]
 
 logger = logging.getLogger(__name__)
 
@@ -88,9 +99,9 @@ class ArbeitnowConnector(BaseSharedConnector):
                         remote_elig.accepts_international = True
 
             cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
-            tags = item.get("tags", [])
+            tags = _merge_skills(item.get("tags", []), title, desc[:1500])
             apply_url = item.get("url", f"https://www.arbeitnow.com/jobs/{slug}")
-            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:500])
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
 
             # Parse timestamp
             pub_date = now
@@ -123,8 +134,8 @@ class ArbeitnowConnector(BaseSharedConnector):
                 collected_at=now,
                 salary=SalaryInfo(disclosed=False, raw_text="Disclosed on Application"),
                 experience_level=exp_lvl,
-                skills_required=tags[:8],
-                job_context=desc[:600],
+                skills_required=tags,
+                job_context=desc[:1000],
                 apply_url=apply_url,
                 source_reliability="verified_partner"
             ))
@@ -180,9 +191,9 @@ class RemotiveConnector(BaseSharedConnector):
 
             cand_elig = evaluate_candidate_eligibility(country, workplace_type, remote_elig, "Bangladesh")
             sal = parse_salary(item.get("salary", "Disclosed on Application"), "USD")
-            tags = item.get("tags", [])
+            tags = _merge_skills(item.get("tags", []), title, desc[:1500])
             apply_url = item.get("url", f"https://remotive.com/remote-jobs/{job_id}")
-            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:500])
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
 
             pub_date = now
             pub_str = item.get("publication_date")
@@ -214,8 +225,8 @@ class RemotiveConnector(BaseSharedConnector):
                 collected_at=now,
                 salary=sal,
                 experience_level=exp_lvl,
-                skills_required=tags[:8],
-                job_context=desc[:500],
+                skills_required=tags,
+                job_context=desc[:1000],
                 apply_url=apply_url,
                 source_reliability="verified_partner"
             ))
@@ -452,8 +463,8 @@ class GreenhouseConnector(BaseSharedConnector):
 
             # Detect department / skill keywords
             departments = [d.get("name") for d in item.get("departments", []) if d.get("name")]
-            skills = departments if departments else ["Software Engineering"]
-            exp_lvl = classify_experience_level(ExperienceRequirement(), title, content[:500])
+            skills = _merge_skills(departments or ["Software Engineering"], title, content[:1500])
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, content[:800])
 
             jobs.append(NormalizedJob(
                 id=f"gh-{self.board_token}-{job_id}",
@@ -477,8 +488,8 @@ class GreenhouseConnector(BaseSharedConnector):
                 collected_at=now,
                 salary=sal,
                 experience_level=exp_lvl,
-                skills_required=skills[:6],
-                job_context=content[:500],
+                skills_required=skills,
+                job_context=content[:1000],
                 apply_url=apply_url,
                 source_reliability="official_career_page"
             ))
@@ -535,8 +546,8 @@ class LeverConnector(BaseSharedConnector):
                     pub_date = now
 
             team = cats.get("team") or cats.get("department")
-            skills = [team] if team else ["Engineering"]
-            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:500])
+            skills = _merge_skills([team] if team else ["Engineering"], title, desc[:1500])
+            exp_lvl = classify_experience_level(ExperienceRequirement(), title, desc[:800])
 
             jobs.append(NormalizedJob(
                 id=f"lever-{self.company_slug}-{job_id}",
@@ -560,8 +571,8 @@ class LeverConnector(BaseSharedConnector):
                 collected_at=now,
                 salary=SalaryInfo(disclosed=False, raw_text="Disclosed on Application"),
                 experience_level=exp_lvl,
-                skills_required=skills[:6],
-                job_context=desc[:500],
+                skills_required=skills,
+                job_context=desc[:1000],
                 apply_url=apply_url,
                 source_reliability="official_career_page"
             ))

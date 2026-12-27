@@ -130,7 +130,9 @@ def parse_salary(raw_salary: Optional[str], default_currency: str = "BDT") -> Sa
             flags=re.IGNORECASE
         )
         normalized = scrubbed.replace(",", "")
-        numbers = [float(n) for n in re.findall(r'\b\d{3,8}(?:\.\d+)?\b', normalized)]
+        is_hourly_or_daily = any(k in lower for k in ["/hr", "per hour", "hourly", "/day", "per day", "daily"])
+        num_pattern = r'\b\d{1,8}(?:\.\d+)?\b' if is_hourly_or_daily else r'\b\d{3,8}(?:\.\d+)?\b'
+        numbers = [float(n) for n in re.findall(num_pattern, normalized)]
 
     if not numbers:
         return SalaryInfo(disclosed=False, raw_text=clean_text, salary_type="not_disclosed")
@@ -143,12 +145,14 @@ def parse_salary(raw_salary: Optional[str], default_currency: str = "BDT") -> Sa
         max_sal = numbers[0]
 
     # Determine pay period explicitly first, then heuristic fallback
-    if any(k in lower for k in ["/mo", "per month", "monthly", "month", "p.m"]):
+    if any(k in lower for k in ["/hr", "per hour", "hourly"]):
+        period = "Hourly"
+    elif any(k in lower for k in ["/day", "per day", "daily"]):
+        period = "Daily"
+    elif any(k in lower for k in ["/mo", "per month", "monthly", "month", "p.m"]):
         period = "Monthly"
     elif any(k in lower for k in ["/yr", "per year", "annual", "year", "annum", "lpa", "p.a"]):
         period = "Annual"
-    elif any(k in lower for k in ["/hr", "per hour", "hourly", "hour"]):
-        period = "Hourly"
     elif currency in ["USD", "EUR", "GBP", "CAD", "AUD", "SGD", "CHF"]:
         period = "Annual" if min_sal >= 20000 else "Monthly"
     elif currency == "INR":
@@ -163,6 +167,9 @@ def parse_salary(raw_salary: Optional[str], default_currency: str = "BDT") -> Sa
     elif period == "Hourly":
         annual_min = min_sal * 2080.0
         annual_max = max_sal * 2080.0
+    elif period == "Daily":
+        annual_min = min_sal * 260.0
+        annual_max = max_sal * 260.0
     else:
         annual_min = min_sal
         annual_max = max_sal
@@ -189,20 +196,20 @@ def parse_salary(raw_salary: Optional[str], default_currency: str = "BDT") -> Sa
 def parse_experience(raw_exp: Optional[str]) -> ExperienceRequirement:
     """Parse experience text like '4 to 8 years' or 'At least 2 year(s)'."""
     if not raw_exp:
-        return ExperienceRequirement(min_years=0.0, max_years=None, raw_text="")
-    
+        return ExperienceRequirement(min_years=None, max_years=None, raw_text="")
+
     clean = raw_exp.strip()
     lower = clean.lower()
-    
+
     if "fresher" in lower or "entry" in lower or "graduate" in lower:
         return ExperienceRequirement(min_years=0.0, max_years=1.0, raw_text=clean)
     if "intern" in lower:
         return ExperienceRequirement(min_years=0.0, max_years=1.0, raw_text=clean)
-        
+
     numbers = [float(n) for n in re.findall(r'\b\d+(?:\.\d+)?\b', clean)]
     if not numbers:
-        return ExperienceRequirement(min_years=0.0, max_years=None, raw_text=clean)
-        
+        return ExperienceRequirement(min_years=None, max_years=None, raw_text=clean)
+
     if len(numbers) >= 2 and ("to" in lower or "-" in lower):
         min_y = min(numbers[0], numbers[1])
         max_y = max(numbers[0], numbers[1])
@@ -215,7 +222,7 @@ def parse_experience(raw_exp: Optional[str]) -> ExperienceRequirement:
     else:
         min_y = numbers[0]
         max_y = numbers[0]
-        
+
     return ExperienceRequirement(min_years=min_y, max_years=max_y, raw_text=clean)
 
 def classify_experience_level(
@@ -223,30 +230,32 @@ def classify_experience_level(
     title: str = "",
     context: str = ""
 ) -> ExperienceLevel:
-    """Categorize experience requirement into career level using explicit years and title/context cues."""
+    """Categorize experience requirement into career level using title, explicit years, and context cues."""
     raw = (exp.raw_text or "").lower().strip()
     title_low = (title or "").lower()
     ctx_low = (context or "").lower()
     combined_title = f"{raw} {title_low}"
 
-    # 1. Explicit title / raw_text level markers
-    if re.search(r'\b(intern|internship|trainee|co-op)\b', combined_title):
+    # 1. Explicit title / raw_text level markers (highest priority: Senior/Exec/Manager before numeric defaults)
+    if re.search(r'\b(intern|internship|trainee|apprentice|co-op)\b', combined_title):
         return "Internship"
-    if re.search(r'\b(fresher|entry[\s\-]?level|new\s+grad|graduate\s+(?:engineer|developer|analyst|program))\b', combined_title):
-        return "Entry Level"
-    if re.search(r'\b(vp|vice president|chief|cto|ceo|ciso|head of|director)\b', title_low):
+    if re.search(r'\b(vp|vice president|chief|cto|ceo|cfo|ciso|head of|director)\b', title_low):
         return "Executive"
     if re.search(r'\b(principal|staff|architect|lead|distinguished)\b', combined_title):
         return "Lead / Principal"
-    if re.search(r'\b(senior|sr\.?|iii)\b', combined_title):
+    if re.search(r'\b(senior|sr\.?|iii|manager)\b', combined_title):
         return "Senior"
     if re.search(r'\b(junior|jr\.?|associate)\b', combined_title):
         return "Junior"
+    if re.search(r'\b(fresher|entry[\s\-]?level|new\s+grad|graduate\s+(?:engineer|developer|analyst|program))\b', combined_title):
+        return "Entry Level"
+    if re.search(r'\b(mid[\s\-]?level|intermediate|ii)\b', combined_title):
+        return "Mid Level"
 
-    # 2. Numeric years from parsed experience
-    has_numeric_exp = bool(raw and re.search(r'\d', raw))
+    # 2. Numeric years from explicit parsed experience (ignore unpopulated None or blank raw_text)
+    has_numeric_exp = bool(raw and re.search(r'\d', raw) and exp.min_years is not None)
     if has_numeric_exp:
-        min_y = exp.min_years if exp.min_years is not None else 0.0
+        min_y = exp.min_years or 0.0
         if min_y < 1.0:
             return "Entry Level"
         elif min_y <= 2.0:
@@ -258,8 +267,21 @@ def classify_experience_level(
         else:
             return "Lead / Principal"
 
-    # 3. Secondary context clues if title/raw had none
-    if re.search(r'\b(mid[\s\-]?level|intermediate)\b', f"{combined_title} {ctx_low[:400]}"):
+    # 3. Extract explicit years from description/context when raw experience wasn't supplied
+    m_ctx = re.search(r'\b(\d{1,2})\s*\+?\s*(?:to\s*\d{1,2}\s*)?years?\s+(?:of\s+)?(?:experience|exp)\b', ctx_low[:800])
+    if m_ctx:
+        yrs = int(m_ctx.group(1))
+        if yrs < 1:
+            return "Entry Level"
+        elif yrs <= 2:
+            return "Junior"
+        elif yrs <= 5:
+            return "Mid Level"
+        elif yrs <= 9:
+            return "Senior"
+        return "Lead / Principal"
+
+    if re.search(r'\b(mid[\s\-]?level|intermediate)\b', ctx_low[:400]):
         return "Mid Level"
 
     return "Unknown"

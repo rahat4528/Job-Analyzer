@@ -1,6 +1,7 @@
 import sqlite3
 import os
 import json
+import re
 import statistics
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -9,7 +10,10 @@ from core.models import (
     NormalizedJob, CompanyInfo, SalaryInfo, ExperienceRequirement, 
     RemoteEligibility, CandidateEligibility, WorkplaceType, ExperienceLevel
 )
-from core.normalizer import evaluate_candidate_eligibility, classify_experience_level
+from core.normalizer import (
+    evaluate_candidate_eligibility, classify_experience_level,
+    parse_salary, COUNTRY_REGIONS
+)
 from core.occupation_taxonomy import normalize_search_query
 from core.source_registry import source_registry
 
@@ -29,6 +33,12 @@ VALID_TRACKER_STAGES = [
 def _escape_like(value: str) -> str:
     """Escape SQL LIKE wildcard characters using backslash."""
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+def _term_matches_boundary(term: str, text: str) -> bool:
+    """Match a search term with alphanumeric word boundaries so 'soc' does not match 'Associate'."""
+    if not term or not text:
+        return False
+    return re.search(r'(?<![a-z0-9])' + re.escape(term.lower()) + r'(?![a-z0-9])', text.lower()) is not None
 
 def get_connection():
     db_path = os.environ.get("JOB_ANALYZER_DB_PATH") or DB_PATH
@@ -413,6 +423,8 @@ def row_to_normalized_job(row: sqlite3.Row, candidate_origin: str = "Bangladesh"
     src_type = row["source_type"] if "source_type" in row.keys() and row["source_type"] else "GLOBAL_JOB_BOARD"
     src_jid = row["source_job_id"] if "source_job_id" in row.keys() else None
     reg = row["region"] if "region" in row.keys() and row["region"] else "Worldwide"
+    if reg == "Worldwide" and country and country != "Worldwide":
+        reg = COUNTRY_REGIONS.get(country, "Worldwide")
     comp_verified = bool(row["company_verified"]) if "company_verified" in row.keys() and row["company_verified"] is not None else False
     is_sample = bool(row["is_sample"]) if "is_sample" in row.keys() and row["is_sample"] is not None else False
     is_user_sub = bool(row["is_user_submitted"]) if "is_user_submitted" in row.keys() and row["is_user_submitted"] is not None else False
@@ -441,7 +453,11 @@ def row_to_normalized_job(row: sqlite3.Row, candidate_origin: str = "Bangladesh"
         deadline=dead_date,
         updated_at=upd_date,
         collected_at=col_date,
-        experience=ExperienceRequirement(min_years=row["min_exp"], max_years=row["max_exp"], raw_text=f"{row['min_exp']}y+" if row["min_exp"] is not None else ""),
+        experience=ExperienceRequirement(
+            min_years=row["min_exp"],
+            max_years=row["max_exp"],
+            raw_text=f"{row['min_exp']}y+" if (row["min_exp"] is not None and row["min_exp"] > 0) else ""
+        ),
         experience_level=row["experience_level"] if "experience_level" in row.keys() and row["experience_level"] else "Unknown",
         salary=SalaryInfo(
             disclosed=bool(row["salary_disclosed"]),
@@ -595,7 +611,11 @@ def search_global_jobs_with_diagnostics(
         params.append(now_iso)
 
     if internship_mode:
-        conditions.append("(experience_level IN ('Internship', 'Entry Level', 'Junior') OR LOWER(employment_type) = 'internship')")
+        conditions.append(
+            "(experience_level = 'Internship' OR LOWER(employment_type) = 'internship' "
+            "OR LOWER(title) LIKE '%intern%' OR LOWER(title) LIKE '%trainee%' "
+            "OR LOWER(title) LIKE '%apprentice%' OR LOWER(title) LIKE '%co-op%')"
+        )
         cutoff_30d = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
         conditions.append("(deadline IS NULL OR deadline = '' OR deadline <= ?)")
         params.append(cutoff_30d)
@@ -611,14 +631,13 @@ def search_global_jobs_with_diagnostics(
         params.append(int(category_id))
 
     # Location / Country Filter & Strict BDJobs Exclusion
-    is_bd_search = bool((country and country.lower() in ["bangladesh", "bd"]) or (source and "bdjobs" in source.lower()))
+    # Exclude BDJobs when user explicitly picks Worldwide or a non-Bangladesh country;
+    # keep both BD and global sources when no country filter is applied.
     is_explicit_worldwide = bool(country and country.lower() in ["worldwide", "remote worldwide"])
     has_international_country = bool(country and country.lower() not in ["all", "any", "worldwide", "remote worldwide", "bangladesh", "bd", "worldwide & bangladesh"])
     is_worldwide_search = not country or country.lower() in ["all", "worldwide", "any", "remote worldwide"]
 
     if is_explicit_worldwide or has_international_country:
-        conditions.append("source != 'BDJobs'")
-    elif q and q.strip() and not is_bd_search:
         conditions.append("source != 'BDJobs'")
 
     if not is_worldwide_search:
@@ -693,8 +712,9 @@ def search_global_jobs_with_diagnostics(
         conditions.append("salary_disclosed = 1 AND COALESCE(salary_bdt_min, salary_bdt_max) <= ?")
         params.append(ann_bdt_max)
 
-    # Deliberate Query Expansion using Occupation Taxonomy (escaped LIKE)
+    # Deliberate Query Expansion using Occupation Taxonomy (escaped LIKE + word-boundary refinement)
     query_terms: List[str] = []
+    clean_query = ""
     if q and q.strip():
         raw_tokens = [w for w in q.split() if w.lower() not in ["job", "jobs", "remote", "worldwide", "international"]]
         clean_query = " ".join(raw_tokens).strip() if raw_tokens else q.strip()
@@ -709,6 +729,16 @@ def search_global_jobs_with_diagnostics(
                 token_conds.append("(title LIKE ? ESCAPE '\\' OR skills_required LIKE ? ESCAPE '\\' OR job_context LIKE ? ESCAPE '\\')")
                 p = f"%{esc_term}%"
                 params.extend([p, p, p])
+            # Also match jobs where individual tokens of a multi-word query appear in title/skills
+            q_words = [w for w in clean_query.lower().split() if len(w) >= 2]
+            if len(q_words) >= 2:
+                all_w_conds = []
+                for w in q_words:
+                    esc_w = _escape_like(w)
+                    all_w_conds.append("(title LIKE ? ESCAPE '\\' OR skills_required LIKE ? ESCAPE '\\')")
+                    pw = f"%{esc_w}%"
+                    params.extend([pw, pw])
+                token_conds.append("(" + " AND ".join(all_w_conds) + ")")
             conditions.append("(" + " OR ".join(token_conds) + ")")
 
     where_clause = " WHERE " + " AND ".join(conditions) if conditions else ""
@@ -725,10 +755,10 @@ def search_global_jobs_with_diagnostics(
     elif sort_by == "deadline":
         order_clause = "ORDER BY CASE WHEN deadline IS NOT NULL AND deadline != '' THEN deadline ELSE '9999-12-31' END ASC, publish_date DESC"
 
-    if q and q.strip() and sort_by in ["recent", "relevance"]:
-        # Fetch candidate window up to 1000 rows for relevance sorting, then paginate
+    if (q and q.strip()) or internship_mode:
+        # Fetch candidate window up to 1200 rows for boundary validation and relevance sorting
         sql = f"SELECT * FROM jobs{where_clause} {order_clause} LIMIT ?"
-        rows = cursor.execute(sql, params + [max(1000, limit + offset)]).fetchall()
+        rows = cursor.execute(sql, params + [max(1200, limit + offset)]).fetchall()
     else:
         sql = f"SELECT * FROM jobs{where_clause} {order_clause} LIMIT ? OFFSET ?"
         rows = cursor.execute(sql, params + [limit, offset]).fetchall()
@@ -737,25 +767,41 @@ def search_global_jobs_with_diagnostics(
 
     hydrated = [row_to_normalized_job(r, candidate_origin) for r in rows]
 
-    # Weighted relevance ranking: Title match > Skills match > Description match
+    # Enforce strict internship word-boundary check in Python (prevents "Internal" / "Manager" slips)
+    if internship_mode:
+        hydrated = [
+            j for j in hydrated
+            if j.experience_level == "Internship"
+            or j.employment_type == "Internship"
+            or re.search(r'\b(intern|internship|trainee|apprentice|co-op)\b', j.title, re.I)
+        ]
+
+    # Enforce word-boundary matching & weighted relevance ranking (Title > Skills > Description)
     if q and q.strip():
-        primary_q = q.lower().strip()
-        def calculate_relevance(job: NormalizedJob) -> float:
-            t = job.title.lower()
-            s = " ".join(job.skills_required).lower()
-            d = (job.job_context or "").lower()
-            rel = 0.0
-            if primary_q == t:
-                rel += 200.0
-            elif primary_q in t:
-                rel += 100.0
-            elif any(term in t for term in query_terms):
-                rel += 75.0
-            elif any(term in s for term in query_terms):
-                rel += 40.0
-            elif any(term in d for term in query_terms):
-                rel += 15.0
-            return rel
+        primary_q = clean_query.lower().strip() or q.lower().strip()
+        q_words = [w for w in primary_q.split() if len(w) >= 2]
+
+        def score_and_verify(job: NormalizedJob) -> float:
+            t = job.title or ""
+            s = " ".join(job.skills_required or [])
+            d = job.job_context or ""
+            ts = f"{t} {s}"
+
+            if _term_matches_boundary(primary_q, t):
+                return 200.0 if primary_q == t.lower().strip() else 120.0
+            if any(_term_matches_boundary(term, t) for term in query_terms):
+                return 90.0
+            if len(q_words) >= 2 and all(_term_matches_boundary(w, ts) for w in q_words):
+                return 80.0
+            if any(_term_matches_boundary(term, s) for term in query_terms):
+                return 50.0
+            if any(_term_matches_boundary(term, d) for term in query_terms):
+                return 15.0
+            return 0.0
+
+        scored_pairs = [(score_and_verify(j), j) for j in hydrated]
+        hydrated = [j for rel, j in scored_pairs if rel > 0.0]
+        total_matches = len(hydrated)
 
         def get_sort_date(j: NormalizedJob) -> datetime:
             if not j.publish_date:
@@ -765,8 +811,11 @@ def search_global_jobs_with_diagnostics(
             return j.publish_date
 
         if sort_by in ["recent", "relevance"]:
-            hydrated.sort(key=lambda j: (calculate_relevance(j), get_sort_date(j)), reverse=True)
-            hydrated = hydrated[offset:offset + limit]
+            hydrated.sort(key=lambda j: (score_and_verify(j), get_sort_date(j)), reverse=True)
+        hydrated = hydrated[offset:offset + limit]
+    elif internship_mode:
+        total_matches = len(hydrated)
+        hydrated = hydrated[offset:offset + limit]
 
     diagnostics = {
         "query": q,
@@ -801,7 +850,7 @@ def get_country_explorer_stats(include_sample: bool = False) -> List[Dict[str, A
         COUNT(*) as total_jobs,
         SUM(CASE WHEN workplace_type = 'Remote' THEN 1 ELSE 0 END) as remote_jobs,
         SUM(CASE WHEN visa_sponsorship = 1 THEN 1 ELSE 0 END) as visa_jobs,
-        AVG(CASE WHEN salary_usd_min IS NOT NULL THEN salary_usd_min ELSE NULL END) as avg_min_usd
+        AVG(CASE WHEN salary_usd_min IS NOT NULL AND salary_usd_min >= 3000 THEN salary_usd_min ELSE NULL END) as avg_min_usd
     FROM jobs
     WHERE country IS NOT NULL AND country != '' AND country != 'Worldwide' {sample_filter}
     GROUP BY country
@@ -1140,21 +1189,60 @@ def record_alert_match(
     return inserted
 
 def backfill_experience_levels() -> int:
-    """Re-classify existing jobs whose experience_level was defaulted to Mid Level or Unknown."""
+    """Re-classify existing jobs whose experience_level was corrupted or defaulted."""
     init_db()
     conn = get_connection()
     cursor = conn.cursor()
     rows = cursor.execute("SELECT id, title, job_context, min_exp, max_exp, experience_level FROM jobs").fetchall()
     updated = 0
     for r in rows:
+        has_pos_exp = r["min_exp"] is not None and r["min_exp"] > 0
         exp_req = ExperienceRequirement(
-            min_years=r["min_exp"],
+            min_years=r["min_exp"] if has_pos_exp else None,
             max_years=r["max_exp"],
-            raw_text=f"{r['min_exp']}y+" if r["min_exp"] is not None else ""
+            raw_text=f"{r['min_exp']}y+" if has_pos_exp else ""
         )
         new_lvl = classify_experience_level(exp_req, r["title"] or "", r["job_context"] or "")
         if new_lvl != r["experience_level"]:
             cursor.execute("UPDATE jobs SET experience_level = ? WHERE id = ?", (new_lvl, r["id"]))
+            updated += 1
+    conn.commit()
+    conn.close()
+    return updated
+
+def backfill_salaries_and_regions() -> int:
+    """Re-normalize canonical annual salaries and region tags for existing SQLite rows."""
+    init_db()
+    conn = get_connection()
+    cursor = conn.cursor()
+    rows = cursor.execute("SELECT id, source, country, region, currency, salary_text, salary_disclosed FROM jobs").fetchall()
+    updated = 0
+    for r in rows:
+        new_country = "Bangladesh" if r["source"] == "BDJobs" else r["country"]
+        new_region = COUNTRY_REGIONS.get(new_country, r["region"] or "Worldwide") if new_country and new_country != "Worldwide" else (r["region"] or "Worldwide")
+        sal_changed = False
+        sal_info = None
+        if r["salary_disclosed"] and r["salary_text"]:
+            sal_info = parse_salary(r["salary_text"], r["currency"] or ("BDT" if new_country == "Bangladesh" else "USD"))
+            sal_changed = sal_info.disclosed
+
+        if new_country != r["country"] or new_region != r["region"] or sal_changed:
+            if sal_changed and sal_info:
+                cursor.execute(
+                    """
+                    UPDATE jobs SET country = ?, region = ?, currency = ?, salary_period = ?,
+                    min_salary = ?, max_salary = ?, salary_usd_min = ?, salary_usd_max = ?,
+                    salary_bdt_min = ?, salary_bdt_max = ? WHERE id = ?
+                    """,
+                    (
+                        new_country, new_region, sal_info.currency, sal_info.period,
+                        sal_info.min_salary, sal_info.max_salary,
+                        sal_info.salary_usd_min, sal_info.salary_usd_max,
+                        sal_info.salary_bdt_min, sal_info.salary_bdt_max, r["id"]
+                    )
+                )
+            else:
+                cursor.execute("UPDATE jobs SET country = ?, region = ? WHERE id = ?", (new_country, new_region, r["id"]))
             updated += 1
     conn.commit()
     conn.close()
@@ -1183,7 +1271,7 @@ def expire_stale_jobs(max_age_days: int = 90) -> int:
 
 def _compute_salary_summary(mids: List[float]) -> Dict[str, Any]:
     if not mids:
-        return {"sample_size": 0, "mean": 0, "median": 0, "p25": 0, "p75": 0}
+        return {"sample_size": 0, "mean": 0, "median": 0, "p25": 0, "p75": 0, "low_sample_warning": True}
     sorted_vals = sorted(mids)
     n = len(sorted_vals)
     p25 = sorted_vals[max(0, int(0.25 * (n - 1)))]
@@ -1193,7 +1281,8 @@ def _compute_salary_summary(mids: List[float]) -> Dict[str, Any]:
         "mean": round(sum(sorted_vals) / n),
         "median": round(statistics.median(sorted_vals)),
         "p25": round(p25),
-        "p75": round(p75)
+        "p75": round(p75),
+        "low_sample_warning": n < 10
     }
 
 def get_market_analytics(category_id: Optional[int] = None, include_sample: bool = False) -> Dict[str, Any]:
@@ -1262,12 +1351,25 @@ def get_market_analytics(category_id: Optional[int] = None, include_sample: bool
                 mid_val /= 12.0
             local_bdt_monthly_mids.append(mid_val)
         elif umin is not None and ((r["currency"] or "").upper() != "BDT"):
-            remote_usd_annual_mids.append((umin + umax) / 2.0)
+            usd_mid = (umin + umax) / 2.0
+            if usd_mid >= 3000:
+                remote_usd_annual_mids.append(usd_mid)
 
+    bdt_local_summary = _compute_salary_summary(local_bdt_monthly_mids)
     overall_bdt_annual = _compute_salary_summary(annual_bdt_mids)
-    # Monthly BDT equivalent for legacy UI cards
-    avg_monthly_bdt = round(overall_bdt_annual["mean"] / 12.0) if overall_bdt_annual["sample_size"] else 0
-    median_monthly_bdt = round(overall_bdt_annual["median"] / 12.0) if overall_bdt_annual["sample_size"] else 0
+    # Keep headline BDT avg/median/p25/p75 on the same canonical local BDT monthly basis when available
+    if bdt_local_summary["sample_size"] > 0:
+        avg_monthly_bdt = bdt_local_summary["mean"]
+        median_monthly_bdt = bdt_local_summary["median"]
+        p25_monthly_bdt = bdt_local_summary["p25"]
+        p75_monthly_bdt = bdt_local_summary["p75"]
+        sal_sample_size = bdt_local_summary["sample_size"]
+    else:
+        avg_monthly_bdt = round(overall_bdt_annual["mean"] / 12.0) if overall_bdt_annual["sample_size"] else 0
+        median_monthly_bdt = round(overall_bdt_annual["median"] / 12.0) if overall_bdt_annual["sample_size"] else 0
+        p25_monthly_bdt = round(overall_bdt_annual["p25"] / 12.0) if overall_bdt_annual["sample_size"] else 0
+        p75_monthly_bdt = round(overall_bdt_annual["p75"] / 12.0) if overall_bdt_annual["sample_size"] else 0
+        sal_sample_size = overall_bdt_annual["sample_size"]
 
     top_companies = [
         {"company": r["company_name"], "openings": r["cnt"]}
@@ -1295,13 +1397,14 @@ def get_market_analytics(category_id: Optional[int] = None, include_sample: bool
             "disclosed_pct": transparency_rate,
             "avg_salary": avg_monthly_bdt,
             "median_salary": median_monthly_bdt,
-            "sample_size": overall_bdt_annual["sample_size"],
-            "p25_monthly_bdt": round(overall_bdt_annual["p25"] / 12.0) if overall_bdt_annual["sample_size"] else 0,
-            "p75_monthly_bdt": round(overall_bdt_annual["p75"] / 12.0) if overall_bdt_annual["sample_size"] else 0
+            "sample_size": sal_sample_size,
+            "low_sample_warning": sal_sample_size < 10,
+            "p25_monthly_bdt": p25_monthly_bdt,
+            "p75_monthly_bdt": p75_monthly_bdt
         },
         "median_salary_bdt": median_monthly_bdt,
         "avg_salary_bdt": avg_monthly_bdt,
-        "bdt_local_monthly": _compute_salary_summary(local_bdt_monthly_mids),
+        "bdt_local_monthly": bdt_local_summary,
         "usd_remote_annual": _compute_salary_summary(remote_usd_annual_mids),
         "top_companies": top_companies,
         "top_hiring_companies": top_companies,
@@ -1374,6 +1477,7 @@ def get_bangladesh_market_analytics() -> Dict[str, Any]:
     rem_usd_mids = [
         (r["salary_usd_min"] + (r["salary_usd_max"] or r["salary_usd_min"])) / 2.0
         for r in rem_sal_rows
+        if (r["salary_usd_min"] + (r["salary_usd_max"] or r["salary_usd_min"])) / 2.0 >= 3000
     ]
 
     conn.close()

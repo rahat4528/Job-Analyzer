@@ -40,7 +40,7 @@ class SalaryInfo(BaseModel):
     salary_bdt_max: Optional[float] = None
 
 class ExperienceRequirement(BaseModel):
-    min_years: Optional[float] = 0.0
+    min_years: Optional[float] = None
     max_years: Optional[float] = None
     raw_text: str = ""
 

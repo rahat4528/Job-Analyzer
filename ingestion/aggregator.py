@@ -27,13 +27,13 @@ class GlobalJobAggregator:
             CuratedCompaniesConnector()
         ]
         self.source_health: Dict[str, Dict[str, Any]] = {
-            "BDJobs": {"status": "online", "message": "Live API feed active"},
-            "CompanyCareerPage": {"status": "online", "message": "Direct career pages & curated companies active"},
-            "Indeed": {"status": "online", "message": "Global multi-country connector active"},
-            "Remote OK": {"status": "online", "message": "Worldwide remote feed active"},
-            "We Work Remotely": {"status": "online", "message": "Global engineering feed active"},
-            "Skill.jobs": {"status": "online", "message": "Partner portal active"},
-            "Chakri": {"status": "online", "message": "Partner portal active"}
+            "BDJobs": {"status": "standby", "message": "Live API connector ready"},
+            "CompanyCareerPage": {"status": "standby", "message": "Sample/curated companies connector ready"},
+            "Indeed": {"status": "standby", "message": "Global connector ready"},
+            "Remote OK": {"status": "standby", "message": "Worldwide remote connector ready"},
+            "We Work Remotely": {"status": "standby", "message": "Global engineering connector ready"},
+            "Skill.jobs": {"status": "sample_only", "message": "Sample partner catalog (demo mode)"},
+            "Chakri": {"status": "sample_only", "message": "Sample partner catalog (demo mode)"},
         }
         self.unavailable_sources: List[Dict[str, str]] = []
 

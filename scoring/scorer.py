@@ -1,4 +1,5 @@
 import math
+import re
 from datetime import datetime, timezone
 from typing import List, Dict, Optional
 from core.models import NormalizedJob, UserProfile, ScoringWeights, ScoreBreakdown, ScoredJob
@@ -115,20 +116,28 @@ class JobScorer:
         if profile.target_category_ids:
             cat_fit = 1.0 if job.category_id in profile.target_category_ids else 0.40
 
-        # 2. Skill keywords match (against structured skills_required + title + context, with synonyms)
+        # 2. Skill keywords match (against structured skills_required + title + context, with word boundaries)
         skill_score = 0.50
-        if profile.skills:
+        matched_count = 0
+        requested_skills = [s.strip() for s in (profile.skills or []) if s and s.strip()]
+        if requested_skills:
             structured_skills = [s.strip().lower() for s in (job.skills_required or []) if s]
             searchable_text = f"{job.title} {' '.join(structured_skills)} {job.job_context}".lower()
-            matched_count = 0
-            for skill in profile.skills:
-                skill_clean = skill.strip().lower()
-                if not skill_clean:
-                    continue
+            for skill in requested_skills:
+                skill_clean = skill.lower()
                 variants = SKILL_SYNONYMS.get(skill_clean, [skill_clean])
-                if any(v in structured_skills or v in searchable_text for v in variants):
+                matched_variant = False
+                for v in variants:
+                    if v in structured_skills:
+                        matched_variant = True
+                        break
+                    pattern = r"(?<![a-z0-9_+#])" + re.escape(v) + r"(?![a-z0-9_+#])"
+                    if re.search(pattern, searchable_text):
+                        matched_variant = True
+                        break
+                if matched_variant:
                     matched_count += 1
-            skill_score = matched_count / max(1, len([s for s in profile.skills if s.strip()]))
+            skill_score = matched_count / max(1, len(requested_skills))
             
         # 3. Experience fit
         exp_score = 1.0
@@ -168,9 +177,14 @@ class JobScorer:
         if "Remote" in profile.preferred_workplace_type and job.workplace_type == "Remote":
             remote_bonus = 0.10
 
-        # Composite profile score
-        base_match = (0.40 * skill_score) + (0.35 * exp_score) + (0.15 * cat_fit) + country_bonus + remote_bonus
-        return min(1.0, max(0.10, base_match * eligibility_factor))
+        # Composite profile score (heavily weight skill relevance when skills are requested)
+        if requested_skills:
+            base_match = (0.55 * skill_score) + (0.25 * exp_score) + (0.10 * cat_fit) + country_bonus + remote_bonus
+            if matched_count == 0:
+                base_match *= 0.35
+        else:
+            base_match = (0.40 * skill_score) + (0.35 * exp_score) + (0.15 * cat_fit) + country_bonus + remote_bonus
+        return min(1.0, max(0.05, base_match * eligibility_factor))
 
     def calculate_employer_score(self, job: NormalizedJob) -> float:
         tier_score = EMPLOYER_TIER_SCORES.get(job.company.tier, 0.60)
