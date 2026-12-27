@@ -28,7 +28,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=4.3.1">
+  <link rel="stylesheet" href="/styles.css?v=4.3.2">
 </head>
 <body>
   <a href="#main-workspace" class="skip-link visually-hidden">Skip to main content</a>
@@ -364,7 +364,7 @@
                 <div class="results-header">
                   <div class="results-stats-col">
                     <div class="results-stats">
-                      Scope: <strong id="current-scope-label">Worldwide &amp; Bangladesh</strong> &middot;
+                      <span class="live-pulse-dot" aria-hidden="true"></span>Scope: <strong id="current-scope-label">Worldwide &amp; Bangladesh</strong> &middot;
                       Evaluated Openings: <strong id="total-jobs-count" class="tabular-nums">0</strong>
                     </div>
                     <div id="source-status-bar" class="source-status-bar"></div>
@@ -763,6 +763,15 @@ ORDER BY total_postings DESC;</code></pre></div>
           </div>
         </div>
       </div>
+
+      <footer class="workspace-footer">
+        <div><strong>Job Analyzer</strong> &middot; Career Intelligence &amp; Market Analytics v4.3.2 &middot; Reference FX: 1 USD = 120 BDT</div>
+        <div style="display:flex; gap:14px;">
+          <a href="javascript:void(0)" onclick="switchView('nav-tab-source-health', 'view-source-health'); loadSourceHealthView();">Source Health</a>
+          <a href="/healthz" target="_blank" rel="noopener noreferrer">API Status</a>
+          <a href="/robots.txt" target="_blank" rel="noopener noreferrer">Robots</a>
+        </div>
+      </footer>
     </div>
   </div>
 
@@ -863,7 +872,7 @@ ORDER BY total_postings DESC;</code></pre></div>
     </div>
   </div>
 
-  <script src="/autocomplete.js?v=4.3.1"></script>
-  <script src="/app.js?v=4.3.1"></script>
+  <script src="/autocomplete.js?v=4.3.2"></script>
+  <script src="/app.js?v=4.3.2"></script>
 </body>
 </html>

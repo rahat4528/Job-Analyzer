@@ -812,7 +812,26 @@ function switchView(tabId, viewId) {
 async function loadJobs(refreshLive = false, offsetOverride = 0) {
   currentPageOffset = Math.max(0, offsetOverride || 0);
   const tbody = document.getElementById("jobs-table-body");
-  tbody.innerHTML = `<tr><td colspan="8" class="loading-container"><div class="loader-spinner"></div><p style="margin-top: 10px;">Aggregating and ranking opportunities across global & Bangladesh sources...</p></td></tr>`;
+  tbody.innerHTML = Array.from({ length: 5 }).map(() => `
+    <tr aria-hidden="true">
+      <td>
+        <div class="job-row-main">
+          <span class="skeleton-box"></span>
+          <div style="flex:1; min-width:160px;">
+            <span class="skeleton-line sk-lg"></span>
+            <span class="skeleton-line sk-md"></span>
+          </div>
+        </div>
+      </td>
+      <td><span class="skeleton-line sk-md" style="width:68px;"></span></td>
+      <td><span class="skeleton-line sk-md" style="width:96px;"></span></td>
+      <td><span class="skeleton-line sk-sm" style="width:84px;"></span></td>
+      <td><span class="skeleton-line sk-md" style="width:88px;"></span></td>
+      <td><span class="skeleton-line sk-sm" style="width:46px;"></span></td>
+      <td><span class="skeleton-line sk-md" style="width:74px;"></span></td>
+      <td><span class="skeleton-line sk-sm" style="width:52px;"></span></td>
+    </tr>
+  `).join("");
 
   const query = document.getElementById("global-search-input").value.trim();
   const country = document.getElementById("filter-country").value;
