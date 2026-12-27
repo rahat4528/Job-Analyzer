@@ -28,7 +28,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=4.3.0">
+  <link rel="stylesheet" href="/styles.css?v=4.3.1">
 </head>
 <body>
   <a href="#main-workspace" class="skip-link visually-hidden">Skip to main content</a>
@@ -152,10 +152,6 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"></path></svg>
           Export Catalog CSV
         </button>
-        <button type="button" id="btn-theme-toggle" class="btn btn-secondary rail-tool-btn" aria-pressed="false" title="Switch between Daylight Studio and Dark mode">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"></path></svg>
-          <span id="theme-toggle-label">Dark Mode</span>
-        </button>
       </div>
     </aside>
 
@@ -169,6 +165,16 @@
             <p class="hero-subtitle">Curated roles across Bangladesh, US, Europe, Asia-Pacific, and worldwide remote companies.</p>
           </div>
           <div class="stage-header-actions">
+            <div id="btn-theme-toggle" class="theme-segmented" role="group" aria-label="Color theme switcher">
+              <button type="button" id="btn-theme-light" class="theme-seg-btn active" aria-pressed="true" title="Switch to Light Mode">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
+                Light
+              </button>
+              <button type="button" id="btn-theme-dark" class="theme-seg-btn" aria-pressed="false" title="Switch to Dark Mode">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"></path></svg>
+                Dark
+              </button>
+            </div>
             <button type="button" id="btn-refresh" class="btn btn-primary">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M23 4v6h-6M1 20v-6h6"></path><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"></path></svg>
               Refresh Live Jobs
@@ -857,7 +863,7 @@ ORDER BY total_postings DESC;</code></pre></div>
     </div>
   </div>
 
-  <script src="/autocomplete.js?v=4.3.0"></script>
-  <script src="/app.js?v=4.3.0"></script>
+  <script src="/autocomplete.js?v=4.3.1"></script>
+  <script src="/app.js?v=4.3.1"></script>
 </body>
 </html>

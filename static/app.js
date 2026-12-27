@@ -117,22 +117,42 @@ function applyTheme(theme) {
   const next = theme === "dark" ? "dark" : "light";
   document.documentElement.setAttribute("data-theme", next);
   try { localStorage.setItem("ja_theme", next); } catch (e) {}
-  const btn = document.getElementById("btn-theme-toggle");
-  const label = document.getElementById("theme-toggle-label");
-  if (btn) btn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
-  if (label) label.textContent = next === "dark" ? "Daylight Studio" : "Dark Mode";
+  const btnLight = document.getElementById("btn-theme-light");
+  const btnDark = document.getElementById("btn-theme-dark");
+  if (btnLight) {
+    btnLight.classList.toggle("active", next === "light");
+    btnLight.setAttribute("aria-pressed", next === "light" ? "true" : "false");
+  }
+  if (btnDark) {
+    btnDark.classList.toggle("active", next === "dark");
+    btnDark.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
+  }
+  // Re-render company monograms if Explorer or Companies view is active so colors match theme
+  if (typeof updateSalarySliderFill === "function") {
+    const salSlider = document.getElementById("input-salary-slider");
+    if (salSlider) updateSalarySliderFill(salSlider.value);
+  }
+  const expSlider = document.getElementById("input-experience");
+  if (expSlider) {
+    const min = parseFloat(expSlider.min) || 0;
+    const max = parseFloat(expSlider.max) || 15;
+    const pct = ((parseFloat(expSlider.value) - min) / (max - min)) * 100;
+    expSlider.style.background = `linear-gradient(to right, var(--accent) 0%, var(--accent) ${pct}%, var(--slider-track) ${pct}%, var(--slider-track) 100%)`;
+  }
 }
 
 function initThemeToggle() {
   const current = document.documentElement.getAttribute("data-theme") || "light";
   applyTheme(current);
-  const btn = document.getElementById("btn-theme-toggle");
-  if (btn && !btn.dataset.themeBound) {
-    btn.dataset.themeBound = "true";
-    btn.addEventListener("click", () => {
-      const active = document.documentElement.getAttribute("data-theme") || "light";
-      applyTheme(active === "dark" ? "light" : "dark");
-    });
+  const btnLight = document.getElementById("btn-theme-light");
+  const btnDark = document.getElementById("btn-theme-dark");
+  if (btnLight && !btnLight.dataset.themeBound) {
+    btnLight.dataset.themeBound = "true";
+    btnLight.addEventListener("click", () => applyTheme("light"));
+  }
+  if (btnDark && !btnDark.dataset.themeBound) {
+    btnDark.dataset.themeBound = "true";
+    btnDark.addEventListener("click", () => applyTheme("dark"));
   }
 }
 
