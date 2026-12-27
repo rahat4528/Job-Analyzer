@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -12,7 +12,7 @@
     (function() {
       try {
         var saved = localStorage.getItem("ja_theme");
-        var theme = saved || (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+        var theme = (saved === "dark" || saved === "light") ? saved : "light";
         document.documentElement.setAttribute("data-theme", theme);
       } catch (e) {}
       var isVercel = window.location.hostname.includes("vercel.app");
@@ -28,68 +28,165 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="/styles.css?v=4.2.0">
+  <link rel="stylesheet" href="/styles.css?v=4.3.0">
 </head>
 <body>
   <a href="#main-workspace" class="skip-link visually-hidden">Skip to main content</a>
 
-  <div class="app-container">
-    <!-- Header -->
-    <header class="app-header">
-      <div class="logo-group">
-        <div class="logo-badge" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
-            <path d="M2 17l10 5 10-5"></path>
-            <path d="M2 12l10 5 10-5"></path>
-          </svg>
+  <div class="app-shell">
+    <!-- Persistent Left Workspace Rail -->
+    <aside class="workspace-rail" aria-label="Workspace Navigation">
+      <div>
+        <div class="rail-brand">
+          <div class="logo-badge" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19h16"></path>
+              <path d="M7 15v-5"></path>
+              <path d="M12 15V5"></path>
+              <path d="M17 15v-8"></path>
+            </svg>
+          </div>
+          <div class="rail-brand-text">
+            <h1>Job Analyzer</h1>
+            <span>Career Intelligence v4.3</span>
+          </div>
         </div>
-        <div class="app-title">
-          <h1>AI Job Market Analytics</h1>
-          <p>Global Intelligence, Compensation Benchmarks &amp; Verified Job Discovery</p>
-        </div>
+
+        <nav aria-label="Primary Workspace Views">
+          <div class="rail-group">
+            <div class="rail-group-label">Discovery</div>
+            <div class="main-nav-tabs">
+              <button type="button" id="nav-tab-explorer" class="nav-tab active">
+                <span class="nav-tab-inner">
+                  <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                  Explorer
+                </span>
+              </button>
+              <button type="button" id="nav-tab-remote" class="nav-tab">
+                <span class="nav-tab-inner">
+                  <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path></svg>
+                  Remote Hub
+                </span>
+              </button>
+              <button type="button" id="nav-tab-country" class="nav-tab">
+                <span class="nav-tab-inner">
+                  <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3a14 14 0 014 9 14 14 0 01-4 9 14 14 0 01-4-9 14 14 0 014-9z"></path></svg>
+                  Countries
+                </span>
+              </button>
+              <button type="button" id="nav-tab-recommended" class="nav-tab">
+                <span class="nav-tab-inner">
+                  <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+                  For You
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div class="rail-group">
+            <div class="rail-group-label">Pipeline</div>
+            <div class="main-nav-tabs">
+              <button type="button" id="nav-tab-tracker" class="nav-tab">
+                <span class="nav-tab-inner">
+                  <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                  Tracker
+                </span>
+                <span id="tracker-count" class="nav-count-pill">0</span>
+              </button>
+              <button type="button" id="nav-tab-alerts" class="nav-tab">
+                <span class="nav-tab-inner">
+                  <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg>
+                  Alerts
+                </span>
+                <span id="alerts-count" class="nav-count-pill">0</span>
+              </button>
+              <button type="button" id="nav-tab-companies" class="nav-tab">
+                <span class="nav-tab-inner">
+                  <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>
+                  Companies
+                </span>
+                <span id="companies-count" class="nav-count-pill">0</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="rail-group">
+            <div class="rail-group-label">Intelligence</div>
+            <div class="main-nav-tabs">
+              <button type="button" id="nav-tab-analytics" class="nav-tab">
+                <span class="nav-tab-inner">
+                  <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V10M18 20V4M6 20v-4"></path></svg>
+                  Market &amp; FX
+                </span>
+              </button>
+              <button type="button" id="nav-tab-ai-analytics" class="nav-tab">
+                <span class="nav-tab-inner">
+                  <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"></path></svg>
+                  AI Market Report
+                </span>
+                <span class="ai-tab-badge">v4.3</span>
+              </button>
+              <button type="button" id="nav-tab-source-health" class="nav-tab">
+                <span class="nav-tab-inner">
+                  <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
+                  Sources
+                </span>
+                <span id="active-sources-tab-count" class="nav-count-pill">33</span>
+              </button>
+            </div>
+          </div>
+        </nav>
       </div>
 
-      <div class="header-actions">
-        <button type="button" id="btn-theme-toggle" class="btn btn-secondary theme-toggle-btn" aria-pressed="false" title="Switch between Obsidian Dark and Daylight mode">
-          <svg id="theme-icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
-          <span id="theme-toggle-label">Daylight</span>
-        </button>
-        <button type="button" id="btn-show-bookmarklet" class="btn btn-secondary">
+      <!-- Bottom Quick Utilities -->
+      <div class="rail-footer">
+        <button type="button" id="btn-show-bookmarklet" class="btn btn-secondary rail-tool-btn">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
-          Bookmarklet
+          1-Click Bookmarklet
         </button>
-        <button type="button" id="btn-import-linkedin" class="btn btn-secondary">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4v16m8-8H4"></path></svg>
-          Paste Job
+        <button type="button" id="btn-import-linkedin" class="btn btn-secondary rail-tool-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+          Paste LinkedIn / FB Job
         </button>
-        <button type="button" id="btn-export-csv" class="btn btn-secondary">Export CSV</button>
-        <button type="button" id="btn-refresh" class="btn btn-primary">Refresh Live Jobs</button>
+        <button type="button" id="btn-export-csv" class="btn btn-secondary rail-tool-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"></path></svg>
+          Export Catalog CSV
+        </button>
+        <button type="button" id="btn-theme-toggle" class="btn btn-secondary rail-tool-btn" aria-pressed="false" title="Switch between Daylight Studio and Dark mode">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"></path></svg>
+          <span id="theme-toggle-label">Dark Mode</span>
+        </button>
       </div>
-    </header>
+    </aside>
 
-    <!-- Search Command Bar -->
-    <section class="hero-banner" aria-label="Job Discovery Search">
-      <div class="hero-content">
-        <div class="hero-top-row">
+    <!-- Main Content Stage -->
+    <div class="workspace-stage">
+      <!-- Top Search Command Header -->
+      <section class="hero-banner" aria-label="Job Discovery Search">
+        <div class="stage-header-row">
           <div>
-            <h2 class="hero-title">Find Verified Roles Across Borders</h2>
-            <p class="hero-subtitle">Search live openings across Bangladesh, United States, Germany, India, Singapore, and worldwide remote boards with transparent salary and candidate eligibility verification.</p>
+            <h2 class="hero-title">Global Job Discovery</h2>
+            <p class="hero-subtitle">Curated roles across Bangladesh, US, Europe, Asia-Pacific, and worldwide remote companies.</p>
+          </div>
+          <div class="stage-header-actions">
+            <button type="button" id="btn-refresh" class="btn btn-primary">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M23 4v6h-6M1 20v-6h6"></path><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"></path></svg>
+              Refresh Live Jobs
+            </button>
           </div>
         </div>
 
         <div class="hero-search-box">
           <div class="search-field-group main-input">
-            <svg class="search-icon" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+            <svg class="search-icon" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
             <label for="global-search-input" class="visually-hidden">Search jobs by title, skill, or company</label>
-            <input type="text" id="global-search-input" placeholder="Search job title, skills (e.g. Python, React, C++, Data), or company...">
+            <input type="text" id="global-search-input" placeholder="Search job title, skills (Python, React, C++, Data), or company...">
           </div>
 
           <div class="search-field-group select-group">
-            <svg class="search-icon" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"></path></svg>
             <label for="filter-country" class="visually-hidden">Target Country</label>
             <select id="filter-country">
-              <option value="Worldwide">Worldwide / All Countries</option>
+              <option value="Worldwide">Worldwide</option>
               <option value="Bangladesh">Bangladesh</option>
               <option value="United States">United States</option>
               <option value="Germany">Germany</option>
@@ -99,7 +196,7 @@
               <option value="Japan">Japan</option>
               <option value="Canada">Canada</option>
               <option value="Australia">Australia</option>
-              <option value="United Arab Emirates">United Arab Emirates</option>
+              <option value="United Arab Emirates">UAE</option>
               <option value="Netherlands">Netherlands</option>
               <option value="Ireland">Ireland</option>
             </select>
@@ -108,7 +205,7 @@
           <div class="search-field-group select-group">
             <label for="filter-workplace" class="visually-hidden">Work Mode</label>
             <select id="filter-workplace">
-              <option value="All">All Work Modes</option>
+              <option value="All">All Modes</option>
               <option value="Remote">Remote Only</option>
               <option value="Hybrid">Hybrid</option>
               <option value="On-site">On-site</option>
@@ -118,33 +215,33 @@
           <div class="search-field-group select-group">
             <label for="filter-sort" class="visually-hidden">Sort Results</label>
             <select id="filter-sort">
-              <option value="recent">Sort: Most Recent</option>
-              <option value="salary_desc">Sort: Highest Salary</option>
-              <option value="deadline">Sort: Application Deadline</option>
+              <option value="recent">Recent</option>
+              <option value="salary_desc">Highest Pay</option>
+              <option value="deadline">Deadline</option>
             </select>
           </div>
 
           <div class="search-field-group select-group">
             <label for="filter-freshness" class="visually-hidden">Freshness</label>
             <select id="filter-freshness">
-              <option value="">Any Freshness</option>
-              <option value="1">Past 24 Hours</option>
-              <option value="3">Past 3 Days</option>
-              <option value="7">Past 7 Days</option>
-              <option value="14">Past 14 Days</option>
-              <option value="30">Past 30 Days</option>
+              <option value="">Any Time</option>
+              <option value="1">24 Hours</option>
+              <option value="3">3 Days</option>
+              <option value="7">7 Days</option>
+              <option value="14">14 Days</option>
+              <option value="30">30 Days</option>
             </select>
           </div>
 
           <button type="button" id="btn-global-search" class="btn btn-primary search-btn">
-            Find Opportunities
+            Search
           </button>
         </div>
 
         <div class="quick-filter-chips">
-          <span class="quick-label">Quick filters:</span>
+          <span class="quick-label">Presets:</span>
           <button type="button" id="btn-internship-mode" class="quick-chip" title="Filter Internship &amp; Fresher eligible roles closing within 30 days">
-            Internship &amp; Fresher Mode
+            Internship &amp; Fresher
           </button>
           <button type="button" class="quick-chip" data-query="Python">Python</button>
           <button type="button" class="quick-chip" data-query="Remote Software Engineer worldwide">Remote Worldwide</button>
@@ -153,871 +250,614 @@
           <button type="button" class="quick-chip" data-query="Machine Learning Engineer">Machine Learning</button>
           <button type="button" class="quick-chip" data-query="Software Engineer Bangladesh">Software BD</button>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <!-- Primary Workspace Navigation -->
-    <nav class="main-nav-tabs" aria-label="Primary Workspace Views">
-      <button type="button" id="nav-tab-explorer" class="nav-tab active">
-        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
-        Explorer
-      </button>
-      <button type="button" id="nav-tab-remote" class="nav-tab">
-        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path></svg>
-        Remote Hub
-      </button>
-      <button type="button" id="nav-tab-country" class="nav-tab">
-        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-        Countries
-      </button>
-      <button type="button" id="nav-tab-recommended" class="nav-tab">
-        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z"></path></svg>
-        For You
-      </button>
-      <button type="button" id="nav-tab-tracker" class="nav-tab">
-        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-        Tracker (<span id="tracker-count" class="tabular-nums">0</span>)
-      </button>
-      <button type="button" id="nav-tab-alerts" class="nav-tab">
-        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"></path></svg>
-        Alerts (<span id="alerts-count" class="tabular-nums">0</span>)
-      </button>
-      <button type="button" id="nav-tab-source-health" class="nav-tab">
-        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
-        Sources (<span id="active-sources-tab-count" class="tabular-nums">33</span> Active)
-      </button>
-      <button type="button" id="nav-tab-companies" class="nav-tab">
-        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>
-        Companies (<span id="companies-count" class="tabular-nums">0</span>)
-      </button>
-      <button type="button" id="nav-tab-analytics" class="nav-tab">
-        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
-        Market &amp; FX
-      </button>
-      <button type="button" id="nav-tab-ai-analytics" class="nav-tab">
-        <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
-        AI Market Report
-        <span class="ai-tab-badge">v4.2</span>
-      </button>
-    </nav>
+      <div id="main-workspace" tabindex="-1">
+        <!-- VIEW 1: GLOBAL JOB SEARCH & EXPLORER -->
+        <div id="view-explorer" class="view-panel active">
+          <div class="control-grid">
+            <aside class="glass-card" aria-label="Candidate Profile &amp; Filters">
+              <div class="section-title">Candidate Profile</div>
 
-    <div id="main-workspace" tabindex="-1">
-      <!-- VIEW 1: GLOBAL JOB SEARCH & EXPLORER -->
-      <div id="view-explorer" class="view-panel active">
-        <div class="control-grid">
-          <aside class="glass-card" aria-label="Candidate Profile &amp; Filters">
-            <div class="section-title">
-              <svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"></path></svg>
-              Candidate Profile
-            </div>
-
-            <div class="form-group" style="position: relative;">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-                <label for="input-skills" style="margin:0;">Target Skills (comma-separated)</label>
-                <button type="button" id="btn-open-resume-modal" class="btn btn-secondary btn-xs">Import CV / Gap</button>
+              <div class="form-group" style="position: relative;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                  <label for="input-skills" style="margin:0;">Target Skills</label>
+                  <button type="button" id="btn-open-resume-modal" class="btn btn-secondary btn-xs">Import CV</button>
+                </div>
+                <input type="text" id="input-skills" class="form-input" placeholder="e.g. Python, FastAPI, React" value="">
+                <div id="market-skill-gap-banner" class="surface-well text-secondary-ui" style="display:none; margin-top:8px; font-size:12px;"></div>
               </div>
-              <input type="text" id="input-skills" class="form-input" placeholder="e.g. Python, FastAPI, React, SQL" value="">
-              <div id="market-skill-gap-banner" class="surface-well text-secondary-ui" style="display:none; margin-top:8px; font-size:12px;"></div>
-            </div>
 
-            <div class="form-group">
-              <label for="input-experience">Years of Experience</label>
-              <div class="slider-container">
-                <input type="range" id="input-experience" min="0" max="15" step="0.5" value="5.5">
-                <span id="label-experience" class="slider-value">5.5y</span>
-              </div>
-            </div>
-
-            <div class="form-group salary-filter-section">
-              <div class="salary-header-row">
-                <label for="input-salary-slider" class="salary-main-label">
-                  <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
-                  Minimum Salary
-                </label>
-                <div class="currency-toggle-pill">
-                  <button type="button" id="btn-curr-bdt" class="curr-pill active" title="Filter in Bangladeshi Taka (Monthly)">BDT &#2547;</button>
-                  <button type="button" id="btn-curr-usd" class="curr-pill" title="Filter in US Dollars (Annual)">USD $</button>
+              <div class="form-group">
+                <label for="input-experience">Years of Experience</label>
+                <div class="slider-container">
+                  <input type="range" id="input-experience" min="0" max="15" step="0.5" value="5.5">
+                  <span id="label-experience" class="slider-value">5.5y</span>
                 </div>
               </div>
 
-              <div class="slider-container" style="margin-top: 4px;">
-                <input type="range" id="input-salary-slider" min="0" max="200000" step="5000" value="0">
-                <span id="label-salary-display" class="slider-value salary-badge">Any</span>
-              </div>
-
-              <div id="salary-dual-readout" class="salary-dual-readout">
-                All salaries (Disclosed &amp; Negotiable)
-              </div>
-
-              <div class="salary-quick-presets" id="salary-quick-presets">
-                <button type="button" class="salary-preset-btn active" data-bdt="0" data-usd="0">Any</button>
-                <button type="button" class="salary-preset-btn" data-bdt="30000" data-usd="3000">30K+ &#2547;</button>
-                <button type="button" class="salary-preset-btn" data-bdt="60000" data-usd="6000">60K+ &#2547;</button>
-                <button type="button" class="salary-preset-btn" data-bdt="100000" data-usd="10000">100K+ &#2547;</button>
-                <button type="button" class="salary-preset-btn" data-bdt="500000" data-usd="50000">$50K+ Global</button>
-              </div>
-
-              <div class="salary-manual-inputs">
-                <div class="salary-input-wrap">
-                  <span class="salary-input-prefix" id="salary-prefix-min">&#2547;</span>
-                  <input type="number" id="input-salary-min" class="form-input salary-num-input" placeholder="Min" min="0" step="1000">
-                </div>
-                <span class="salary-to-text">to</span>
-                <div class="salary-input-wrap">
-                  <span class="salary-input-prefix" id="salary-prefix-max">&#2547;</span>
-                  <input type="number" id="input-salary-max" class="form-input salary-num-input" placeholder="Max" min="0" step="1000">
-                </div>
-                <button type="button" id="btn-salary-reset" class="btn btn-secondary btn-sm" title="Reset salary filter">Reset</button>
-              </div>
-            </div>
-
-            <div class="form-group">
-              <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin:0;">
-                <input type="checkbox" id="check-partners">
-                Include Sample / Demo Listings
-              </label>
-            </div>
-
-            <div class="form-group">
-              <label for="candidate-origin">Candidate Origin (for Eligibility)</label>
-              <select id="candidate-origin" class="form-select">
-                <option value="Bangladesh" selected>Bangladesh</option>
-                <option value="India">India</option>
-                <option value="United States">United States</option>
-                <option value="Germany">Germany</option>
-                <option value="United Kingdom">United Kingdom</option>
-                <option value="Singapore">Singapore</option>
-                <option value="Other">Other Country</option>
-              </select>
-            </div>
-
-            <div class="weights-panel">
-              <div class="weights-title">International &amp; Career Filters</div>
-              <div class="filter-check-row">
-                <label><input type="checkbox" id="filter-internship-mode"> Internship &amp; Fresher Mode</label>
-              </div>
-              <div class="filter-check-row">
-                <label><input type="checkbox" id="filter-visa-only"> Visa Sponsorship Available</label>
-              </div>
-              <div class="filter-check-row">
-                <label><input type="checkbox" id="filter-intl-only"> International Applicants Accepted</label>
-              </div>
-              <div class="filter-check-row">
-                <label><input type="checkbox" id="filter-eligible-only"> Only Eligible Jobs for My Origin</label>
-              </div>
-            </div>
-
-            <div class="weights-panel">
-              <div class="weights-title">Scoring Formula Weights (sum = 1.0)</div>
-              <div class="weight-row"><span>Recency</span><span id="val-w-rec" class="tabular-nums">20%</span></div>
-              <div class="weight-row"><span>Salary Transparency</span><span id="val-w-sal" class="tabular-nums">30%</span></div>
-              <div class="weight-row"><span>Profile Match</span><span id="val-w-prof" class="tabular-nums">35%</span></div>
-              <div class="weight-row" style="margin-bottom:0;"><span>Employer Tier</span><span id="val-w-emp" class="tabular-nums">15%</span></div>
-            </div>
-          </aside>
-
-          <div class="main-content-column">
-            <main class="glass-card">
-              <div class="results-header">
-                <div class="results-stats-col">
-                  <div class="results-stats">
-                    Scope: <strong id="current-scope-label">Worldwide &amp; Bangladesh</strong> ·
-                    Evaluated Openings: <strong id="total-jobs-count" class="tabular-nums">0</strong>
+              <div class="form-group salary-filter-section">
+                <div class="salary-header-row">
+                  <label for="input-salary-slider" class="salary-main-label">Minimum Pay</label>
+                  <div class="currency-toggle-pill">
+                    <button type="button" id="btn-curr-bdt" class="curr-pill active" title="Bangladeshi Taka (Monthly)">BDT &#2547;</button>
+                    <button type="button" id="btn-curr-usd" class="curr-pill" title="US Dollars (Annual)">USD $</button>
                   </div>
-                  <div id="source-status-bar" class="source-status-bar"></div>
                 </div>
-                <div class="view-options">
-                  <span class="currency-indicator">USD &amp; BDT Canonical Equivalents</span>
+
+                <div class="slider-container" style="margin-top: 4px;">
+                  <input type="range" id="input-salary-slider" min="0" max="200000" step="5000" value="0">
+                  <span id="label-salary-display" class="slider-value salary-badge">Any</span>
+                </div>
+
+                <div id="salary-dual-readout" class="salary-dual-readout">
+                  All salaries (Disclosed &amp; Negotiable)
+                </div>
+
+                <div class="salary-quick-presets" id="salary-quick-presets">
+                  <button type="button" class="salary-preset-btn active" data-bdt="0" data-usd="0">Any</button>
+                  <button type="button" class="salary-preset-btn" data-bdt="30000" data-usd="3000">30K+ &#2547;</button>
+                  <button type="button" class="salary-preset-btn" data-bdt="60000" data-usd="6000">60K+ &#2547;</button>
+                  <button type="button" class="salary-preset-btn" data-bdt="100000" data-usd="10000">100K+ &#2547;</button>
+                  <button type="button" class="salary-preset-btn" data-bdt="500000" data-usd="50000">$50K+</button>
+                </div>
+
+                <div class="salary-manual-inputs">
+                  <div class="salary-input-wrap">
+                    <span class="salary-input-prefix" id="salary-prefix-min">&#2547;</span>
+                    <input type="number" id="input-salary-min" class="form-input salary-num-input" placeholder="Min" min="0" step="1000">
+                  </div>
+                  <span class="salary-to-text">to</span>
+                  <div class="salary-input-wrap">
+                    <span class="salary-input-prefix" id="salary-prefix-max">&#2547;</span>
+                    <input type="number" id="input-salary-max" class="form-input salary-num-input" placeholder="Max" min="0" step="1000">
+                  </div>
+                  <button type="button" id="btn-salary-reset" class="btn btn-secondary btn-sm" title="Reset salary filter">Reset</button>
                 </div>
               </div>
 
-              <div class="jobs-table-container">
-                <table class="jobs-table" id="jobs-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Job &amp; Role</th>
-                      <th scope="col">Company &amp; Tier</th>
-                      <th scope="col">Location / Mode</th>
-                      <th scope="col">Eligibility</th>
-                      <th scope="col">Salary</th>
-                      <th scope="col">Score</th>
-                      <th scope="col">Apply Direct</th>
-                      <th scope="col">Track</th>
-                    </tr>
-                  </thead>
-                  <tbody id="jobs-table-body"></tbody>
-                </table>
+              <div class="form-group">
+                <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin:0;">
+                  <input type="checkbox" id="check-partners">
+                  Include Sample / Demo Listings
+                </label>
               </div>
-              <div id="jobs-pagination-bar" class="pagination-bar" style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px; gap: 12px;"></div>
-            </main>
-          </div>
-        </div>
-      </div>
 
-      <!-- VIEW 2: REMOTE-FIRST HUB -->
-      <div id="view-remote" class="view-panel">
-        <div class="glass-card">
-          <div class="section-title">Remote-First Opportunities</div>
-          <p class="text-secondary-ui" style="font-size: 13px; margin-bottom: 16px;">
-            Filter remote positions by regional and international applicant eligibility.
-          </p>
-          <div class="remote-regions-bar">
-            <button type="button" class="region-btn active" data-region="Worldwide">Worldwide Remote</button>
-            <button type="button" class="region-btn" data-region="Bangladesh Eligible">Bangladesh Eligible</button>
-            <button type="button" class="region-btn" data-region="Asia-Pacific">Asia-Pacific</button>
-            <button type="button" class="region-btn" data-region="Europe">Europe</button>
-            <button type="button" class="region-btn" data-region="North America">North America</button>
-            <button type="button" class="region-btn" data-region="All">All Remote</button>
-          </div>
-          <div id="remote-jobs-container" class="cards-grid"></div>
-        </div>
-      </div>
+              <div class="form-group">
+                <label for="candidate-origin">Candidate Origin</label>
+                <select id="candidate-origin" class="form-select">
+                  <option value="Bangladesh" selected>Bangladesh</option>
+                  <option value="India">India</option>
+                  <option value="United States">United States</option>
+                  <option value="Germany">Germany</option>
+                  <option value="United Kingdom">United Kingdom</option>
+                  <option value="Singapore">Singapore</option>
+                  <option value="Other">Other Country</option>
+                </select>
+              </div>
 
-      <!-- VIEW 3: COUNTRY EXPLORER -->
-      <div id="view-country" class="view-panel">
-        <div class="glass-card">
-          <div class="section-title">Country Explorer — Worldwide Job Markets</div>
-          <p class="text-secondary-ui" style="font-size: 13px; margin-bottom: 18px;">
-            Select any country to inspect available job volumes, remote ratios, top employers, and visa sponsorship rates.
-          </p>
-          <div id="country-cards-grid" class="country-grid"></div>
-        </div>
-      </div>
+              <div class="weights-panel">
+                <div class="weights-title">Eligibility Filters</div>
+                <div class="filter-check-row"><label><input type="checkbox" id="filter-internship-mode"> Internship &amp; Fresher Mode</label></div>
+                <div class="filter-check-row"><label><input type="checkbox" id="filter-visa-only"> Visa Sponsorship Available</label></div>
+                <div class="filter-check-row"><label><input type="checkbox" id="filter-intl-only"> International Applicants Accepted</label></div>
+                <div class="filter-check-row" style="margin-bottom:0;"><label><input type="checkbox" id="filter-eligible-only"> Only Eligible for My Origin</label></div>
+              </div>
 
-      <!-- VIEW 4: RECOMMENDED FOR YOU -->
-      <div id="view-recommended" class="view-panel">
-        <div class="glass-card">
-          <div class="section-title">Personalized Career Recommendations</div>
-          <div class="profile-summary-bar" id="recommendation-profile-bar"></div>
-          <div id="recommended-jobs-container" class="cards-grid"></div>
-        </div>
-      </div>
+              <div class="weights-panel">
+                <div class="weights-title">Ranking Weights (sum = 1.0)</div>
+                <div class="weight-row"><span>Recency</span><span id="val-w-rec" class="tabular-nums">20%</span></div>
+                <div class="weight-row"><span>Salary Transparency</span><span id="val-w-sal" class="tabular-nums">30%</span></div>
+                <div class="weight-row"><span>Profile Match</span><span id="val-w-prof" class="tabular-nums">35%</span></div>
+                <div class="weight-row" style="margin-bottom:0;"><span>Employer Tier</span><span id="val-w-emp" class="tabular-nums">15%</span></div>
+              </div>
+            </aside>
 
-      <!-- VIEW 5: APPLICATION TRACKER (8 STAGES) -->
-      <div id="view-tracker" class="view-panel">
-        <div class="glass-card">
-          <div class="section-title">8-Stage Application Lifecycle Tracker (Drag &amp; Drop)</div>
-          <div id="tracker-reminders-banner" class="apply-alert-banner" style="display:none; margin-bottom:14px;"></div>
-          <div class="tracker-pipeline-board">
-            <div class="pipeline-column" data-status="Saved">
-              <div class="pipeline-header">Saved <span class="pipe-count">0</span></div>
-              <div class="pipeline-items" id="pipe-saved"></div>
-            </div>
-            <div class="pipeline-column" data-status="Planning to Apply">
-              <div class="pipeline-header">Planning to Apply <span class="pipe-count">0</span></div>
-              <div class="pipeline-items" id="pipe-planning"></div>
-            </div>
-            <div class="pipeline-column" data-status="Applied">
-              <div class="pipeline-header">Applied <span class="pipe-count">0</span></div>
-              <div class="pipeline-items" id="pipe-applied"></div>
-            </div>
-            <div class="pipeline-column" data-status="Interview">
-              <div class="pipeline-header">Interview <span class="pipe-count">0</span></div>
-              <div class="pipeline-items" id="pipe-interview"></div>
-            </div>
-            <div class="pipeline-column" data-status="Technical Test">
-              <div class="pipeline-header">Technical Test <span class="pipe-count">0</span></div>
-              <div class="pipeline-items" id="pipe-test"></div>
-            </div>
-            <div class="pipeline-column" data-status="Offer">
-              <div class="pipeline-header">Offer <span class="pipe-count">0</span></div>
-              <div class="pipeline-items" id="pipe-offer"></div>
-            </div>
-            <div class="pipeline-column" data-status="Rejected">
-              <div class="pipeline-header">Rejected <span class="pipe-count">0</span></div>
-              <div class="pipeline-items" id="pipe-rejected"></div>
-            </div>
-            <div class="pipeline-column" data-status="Withdrawn">
-              <div class="pipeline-header">Withdrawn <span class="pipe-count">0</span></div>
-              <div class="pipeline-items" id="pipe-withdrawn"></div>
+            <div class="main-content-column">
+              <main class="glass-card">
+                <div class="results-header">
+                  <div class="results-stats-col">
+                    <div class="results-stats">
+                      Scope: <strong id="current-scope-label">Worldwide &amp; Bangladesh</strong> &middot;
+                      Evaluated Openings: <strong id="total-jobs-count" class="tabular-nums">0</strong>
+                    </div>
+                    <div id="source-status-bar" class="source-status-bar"></div>
+                  </div>
+                  <div class="view-options">
+                    <span class="currency-indicator">USD &amp; BDT Canonical</span>
+                  </div>
+                </div>
+
+                <div class="jobs-table-container">
+                  <table class="jobs-table" id="jobs-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Role &amp; Organization</th>
+                        <th scope="col">Tier</th>
+                        <th scope="col">Location / Mode</th>
+                        <th scope="col">Eligibility</th>
+                        <th scope="col">Compensation</th>
+                        <th scope="col">Match</th>
+                        <th scope="col">Apply</th>
+                        <th scope="col">Save</th>
+                      </tr>
+                    </thead>
+                    <tbody id="jobs-table-body"></tbody>
+                  </table>
+                </div>
+                <div id="jobs-pagination-bar" class="pagination-bar" style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px; gap: 12px;"></div>
+              </main>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- VIEW 6: JOB ALERTS -->
-      <div id="view-alerts" class="view-panel">
-        <div class="glass-card">
-          <div class="section-title">Active Job Alerts &amp; Notification Watcher</div>
-          <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; align-items: center;">
-            <input type="text" id="new-alert-query" class="form-input" placeholder="e.g. Python Intern, Cybersecurity, Remote C++" style="max-width: 260px;">
-            <select id="new-alert-country" class="form-select" style="max-width: 175px;">
-              <option value="Worldwide">Worldwide Remote</option>
-              <option value="Bangladesh">Bangladesh</option>
-              <option value="Germany">Germany</option>
-              <option value="United States">United States</option>
-              <option value="India">India</option>
-            </select>
-            <select id="new-alert-channel" class="form-select" style="max-width: 165px;">
-              <option value="none">In-app Digest Only</option>
-              <option value="email">Email Digest</option>
-              <option value="telegram">Telegram Bot</option>
-            </select>
-            <input type="text" id="new-alert-target" class="form-input" placeholder="Email or Telegram Chat ID" style="max-width: 220px; display: none;">
-            <button type="button" id="btn-create-alert" class="btn btn-primary">+ Create Alert</button>
-            <button type="button" id="btn-evaluate-alerts" class="btn btn-secondary">Check Matches Now</button>
-          </div>
-          <div id="alerts-list-container" class="alerts-grid"></div>
-          <div style="margin-top: 22px; border-top: 1px solid var(--border-subtle); padding-top: 16px;">
-            <div class="section-title" style="margin-bottom: 10px;">Recent Alert Digest &amp; Matches</div>
-            <div id="alerts-digest-container" style="display: flex; flex-direction: column; gap: 8px;"></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- VIEW 7: MARKET & CURRENCIES -->
-      <div id="view-analytics" class="view-panel">
-        <div class="analytics-grid">
-          <div class="stat-metric-card">
-            <div class="metric-title">Catalog Openings</div>
-            <div class="metric-value tabular-nums" id="stat-total-jobs">0</div>
-          </div>
-          <div class="stat-metric-card">
-            <div class="metric-title">Salary Transparency Rate</div>
-            <div class="metric-value tabular-nums" id="stat-transparency">0%</div>
-          </div>
-          <div class="stat-metric-card">
-            <div class="metric-title">Median Disclosed Salary</div>
-            <div class="metric-value tabular-nums" id="stat-median-salary">0 BDT</div>
-          </div>
-          <div class="stat-metric-card">
-            <div class="metric-title">USD / BDT Exchange Rate</div>
-            <div class="metric-value tabular-nums">1 USD = 120 BDT</div>
-          </div>
-        </div>
-
-        <div class="glass-card" style="margin-top: 18px;">
-          <div class="section-title">Multi-Currency Conversion Table</div>
-          <div class="jobs-table-container">
-            <table class="jobs-table">
-              <thead>
-                <tr><th>Currency</th><th>Code</th><th>Rate to USD</th><th>Equivalent for $100K Annual</th><th>BDT Equivalent</th></tr>
-              </thead>
-              <tbody>
-                <tr><td>US Dollar</td><td>USD ($)</td><td class="tabular-nums">1.00</td><td class="tabular-nums">$100,000</td><td class="tabular-nums">12,000,000 BDT</td></tr>
-                <tr><td>Euro</td><td>EUR (&euro;)</td><td class="tabular-nums">1.08</td><td class="tabular-nums">&euro;92,592</td><td class="tabular-nums">12,000,000 BDT</td></tr>
-                <tr><td>British Pound</td><td>GBP (&pound;)</td><td class="tabular-nums">1.28</td><td class="tabular-nums">&pound;78,125</td><td class="tabular-nums">12,000,000 BDT</td></tr>
-                <tr><td>Singapore Dollar</td><td>SGD (S$)</td><td class="tabular-nums">0.76</td><td class="tabular-nums">S$131,578</td><td class="tabular-nums">12,000,000 BDT</td></tr>
-                <tr><td>Indian Rupee</td><td>INR (&#8377;)</td><td class="tabular-nums">0.012</td><td class="tabular-nums">&#8377;8,400,000 (~84 LPA)</td><td class="tabular-nums">12,000,000 BDT</td></tr>
-                <tr><td>UAE Dirham</td><td>AED</td><td class="tabular-nums">0.272</td><td class="tabular-nums">AED 367,647</td><td class="tabular-nums">12,000,000 BDT</td></tr>
-                <tr><td>Bangladeshi Taka</td><td>BDT (Tk.)</td><td class="tabular-nums">0.0083</td><td class="tabular-nums">Tk. 12,000,000 (~1 Crore BDT)</td><td class="tabular-nums">12,000,000 BDT</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div id="bd-analytics-panel" class="glass-card" style="margin-top: 18px;">
-          <div class="section-title">Bangladesh Market Slice (Local vs. Worldwide Remote-Eligible)</div>
-          <div id="bd-analytics-body" class="text-secondary-ui" style="font-size: 13px;">Loading Bangladesh market metrics...</div>
-        </div>
-      </div>
-
-      <!-- VIEW 8: FEATURED COMPANIES -->
-      <div id="view-companies" class="view-panel">
-        <div class="glass-card">
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 18px;">
-            <div>
-              <div class="section-title" style="margin-bottom:4px;">Featured Global &amp; Remote-First Companies</div>
-              <p class="text-secondary-ui" style="font-size: 13px;">
-                Curated directory plus live database employers with careers links, remote policies, and open roles.
-              </p>
+        <!-- VIEW 2: REMOTE-FIRST HUB -->
+        <div id="view-remote" class="view-panel">
+          <div class="glass-card">
+            <div class="section-title">Remote-First Opportunities</div>
+            <p class="text-secondary-ui" style="font-size: 13px; margin-bottom: 16px;">Filter verified remote positions by regional and international applicant eligibility.</p>
+            <div class="remote-regions-bar">
+              <button type="button" class="region-btn active" data-region="Worldwide">Worldwide Remote</button>
+              <button type="button" class="region-btn" data-region="Bangladesh Eligible">Bangladesh Eligible</button>
+              <button type="button" class="region-btn" data-region="Asia-Pacific">Asia-Pacific</button>
+              <button type="button" class="region-btn" data-region="Europe">Europe</button>
+              <button type="button" class="region-btn" data-region="North America">North America</button>
+              <button type="button" class="region-btn" data-region="All">All Remote</button>
             </div>
-            <div style="display: flex; gap: 8px; align-items: center;">
-              <input type="text" id="company-filter-input" class="form-input" placeholder="Search company or role..." style="max-width: 240px;">
-              <select id="company-sort-select" class="form-select">
-                <option value="name">Sort by Name (A-Z)</option>
-                <option value="salary_desc">Sort by Highest Salary</option>
+            <div id="remote-jobs-container" class="cards-grid"></div>
+          </div>
+        </div>
+
+        <!-- VIEW 3: COUNTRY EXPLORER -->
+        <div id="view-country" class="view-panel">
+          <div class="glass-card">
+            <div class="section-title">Country Explorer — Worldwide Job Markets</div>
+            <p class="text-secondary-ui" style="font-size: 13px; margin-bottom: 18px;">Explore available hiring volumes, remote shares, top employers, and visa sponsorship rates by country.</p>
+            <div id="country-cards-grid" class="country-grid"></div>
+          </div>
+        </div>
+
+        <!-- VIEW 4: RECOMMENDED FOR YOU -->
+        <div id="view-recommended" class="view-panel">
+          <div class="glass-card">
+            <div class="section-title">Personalized Recommendations</div>
+            <div class="profile-summary-bar" id="recommendation-profile-bar" style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px;"></div>
+            <div id="recommended-jobs-container" class="cards-grid"></div>
+          </div>
+        </div>
+
+        <!-- VIEW 5: APPLICATION TRACKER (8 STAGES) -->
+        <div id="view-tracker" class="view-panel">
+          <div class="glass-card">
+            <div class="section-title">Application Lifecycle Tracker (Drag &amp; Drop)</div>
+            <div id="tracker-reminders-banner" class="apply-alert-banner" style="display:none; margin-bottom:14px;"></div>
+            <div class="tracker-pipeline-board">
+              <div class="pipeline-column" data-status="Saved"><div class="pipeline-header">Saved <span class="pipe-count">0</span></div><div class="pipeline-items" id="pipe-saved"></div></div>
+              <div class="pipeline-column" data-status="Planning to Apply"><div class="pipeline-header">Planning to Apply <span class="pipe-count">0</span></div><div class="pipeline-items" id="pipe-planning"></div></div>
+              <div class="pipeline-column" data-status="Applied"><div class="pipeline-header">Applied <span class="pipe-count">0</span></div><div class="pipeline-items" id="pipe-applied"></div></div>
+              <div class="pipeline-column" data-status="Interview"><div class="pipeline-header">Interview <span class="pipe-count">0</span></div><div class="pipeline-items" id="pipe-interview"></div></div>
+              <div class="pipeline-column" data-status="Technical Test"><div class="pipeline-header">Technical Test <span class="pipe-count">0</span></div><div class="pipeline-items" id="pipe-test"></div></div>
+              <div class="pipeline-column" data-status="Offer"><div class="pipeline-header">Offer <span class="pipe-count">0</span></div><div class="pipeline-items" id="pipe-offer"></div></div>
+              <div class="pipeline-column" data-status="Rejected"><div class="pipeline-header">Rejected <span class="pipe-count">0</span></div><div class="pipeline-items" id="pipe-rejected"></div></div>
+              <div class="pipeline-column" data-status="Withdrawn"><div class="pipeline-header">Withdrawn <span class="pipe-count">0</span></div><div class="pipeline-items" id="pipe-withdrawn"></div></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- VIEW 6: JOB ALERTS -->
+        <div id="view-alerts" class="view-panel">
+          <div class="glass-card">
+            <div class="section-title">Active Job Alerts &amp; Digests</div>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; align-items: center;">
+              <input type="text" id="new-alert-query" class="form-input" placeholder="e.g. Python Intern, Cybersecurity, Remote C++" style="max-width: 260px;">
+              <select id="new-alert-country" class="form-select" style="max-width: 175px;">
+                <option value="Worldwide">Worldwide Remote</option>
+                <option value="Bangladesh">Bangladesh</option>
+                <option value="Germany">Germany</option>
+                <option value="United States">United States</option>
+                <option value="India">India</option>
               </select>
+              <select id="new-alert-channel" class="form-select" style="max-width: 165px;">
+                <option value="none">In-app Digest Only</option>
+                <option value="email">Email Digest</option>
+                <option value="telegram">Telegram Bot</option>
+              </select>
+              <input type="text" id="new-alert-target" class="form-input" placeholder="Email or Telegram Chat ID" style="max-width: 220px; display: none;">
+              <button type="button" id="btn-create-alert" class="btn btn-primary">+ Create Alert</button>
+              <button type="button" id="btn-evaluate-alerts" class="btn btn-secondary">Check Matches</button>
             </div>
-          </div>
-          <div id="companies-cards-container" class="cards-grid"></div>
-        </div>
-      </div>
-
-      <!-- VIEW 9: AI JOB MARKET ANALYTICS -->
-      <div id="view-ai-analytics" class="view-panel">
-        <div class="glass-card ai-hero-card">
-          <div class="ai-hero-inner">
-            <div class="ai-hero-text">
-              <div class="ai-badge-row">
-                <span class="badge badge-primary">EMPIRICAL SNAPSHOT</span>
-                <span class="badge badge-accent">34,979 POSTINGS (JAN–DEC 2023)</span>
-                <span class="badge badge-success">71,913 SALARIES (2020–JAN 2025)</span>
-              </div>
-              <h2 class="ai-main-title">AI Job Market Analytics</h2>
-              <p class="ai-main-desc">
-                Empirical investigation into AI, Data Science, and Machine Learning hiring trends, skill penetration, compensation benchmarks, and remote flexibility.
-              </p>
-            </div>
-            <div class="ai-deliverables-box">
-              <div class="deliverables-title">Project Deliverables</div>
-              <div class="deliverables-grid">
-                <a href="/api/analytics/download/notebook" class="btn btn-primary btn-sm" download="job_market_analysis.ipynb">Jupyter Notebook (.ipynb)</a>
-                <a href="/api/analytics/download/dax" class="btn btn-secondary btn-sm" download="DAX_Measures.dax">DAX Measures (.dax)</a>
-                <a href="/api/analytics/download/sql" class="btn btn-secondary btn-sm" download="job_market_queries.sql">SQL Queries (.sql)</a>
-                <a href="/api/analytics/download/csv" class="btn btn-secondary btn-sm" download="ai_job_postings_cleaned.csv">Cleaned Data (.csv)</a>
-              </div>
-            </div>
-          </div>
-
-          <div class="ai-kpi-ribbon">
-            <div class="ai-kpi-item"><div class="ai-kpi-val" id="ai-kpi-jobs">34,979</div><div class="ai-kpi-lbl">Total Postings Analyzed</div></div>
-            <div class="ai-kpi-item"><div class="ai-kpi-val" id="ai-kpi-salaries">71,913</div><div class="ai-kpi-lbl">Verified Salary Records</div></div>
-            <div class="ai-kpi-item"><div class="ai-kpi-val" id="ai-kpi-median-salary">$138,750</div><div class="ai-kpi-lbl">Median Annual USD (~1.66 Cr &#2547;)</div></div>
-            <div class="ai-kpi-item"><div class="ai-kpi-val" id="ai-kpi-remote-share">11.8%</div><div class="ai-kpi-lbl">100% Fully Remote Share</div></div>
-            <div class="ai-kpi-item"><div class="ai-kpi-val" id="ai-kpi-companies">18,758</div><div class="ai-kpi-lbl">Hiring Employers</div></div>
-            <div class="ai-kpi-item"><div class="ai-kpi-val" id="ai-kpi-countries">145+</div><div class="ai-kpi-lbl">Global Countries</div></div>
-          </div>
-        </div>
-
-        <div class="ai-subnav">
-          <a href="#section-roles" class="ai-subnav-link active">1. Role Demand</a>
-          <a href="#section-skills" class="ai-subnav-link">2. Technical Skills</a>
-          <a href="#section-salaries" class="ai-subnav-link">3. Compensation Dynamics</a>
-          <a href="#section-remote-trend" class="ai-subnav-link">4. Remote &amp; Velocity</a>
-          <a href="#section-questions" class="ai-subnav-link">5. Research Insights</a>
-          <a href="#section-powerbi" class="ai-subnav-link">6. Power BI &amp; SQL</a>
-        </div>
-
-        <div id="section-roles" class="glass-card ai-section-card">
-          <div class="section-title">1. Role Demand &amp; Hiring Distribution</div>
-          <p class="section-subtitle">
-            Over 85% of global AI &amp; Data requisitions focus on Data Engineers (31.0%), Data Analysts (28.4%), and Data Scientists (25.6%).
-          </p>
-          <div class="ai-split-grid">
-            <div class="ai-table-panel">
-              <h3 class="panel-heading">Role Distribution Ranking</h3>
-              <div id="ai-roles-table-container">
-                <table class="jobs-table">
-                  <thead><tr><th>Role Title</th><th>Openings</th><th>Market Share (%)</th></tr></thead>
-                  <tbody>
-                    <tr><td><strong>Data Engineer</strong></td><td class="tabular-nums">10,852</td><td><div class="bar-progress"><div class="bar-fill" style="width: 31%;"></div><span class="tabular-nums">31.0%</span></div></td></tr>
-                    <tr><td><strong>Data Analyst</strong></td><td class="tabular-nums">9,939</td><td><div class="bar-progress"><div class="bar-fill" style="width: 28.4%;"></div><span class="tabular-nums">28.4%</span></div></td></tr>
-                    <tr><td><strong>Data Scientist</strong></td><td class="tabular-nums">8,966</td><td><div class="bar-progress"><div class="bar-fill" style="width: 25.6%;"></div><span class="tabular-nums">25.6%</span></div></td></tr>
-                    <tr><td><strong>Software Engineer (Data/AI)</strong></td><td class="tabular-nums">1,698</td><td><div class="bar-progress"><div class="bar-fill" style="width: 4.8%;"></div><span class="tabular-nums">4.8%</span></div></td></tr>
-                    <tr><td><strong>Business Analyst</strong></td><td class="tabular-nums">1,488</td><td><div class="bar-progress"><div class="bar-fill" style="width: 4.2%;"></div><span class="tabular-nums">4.2%</span></div></td></tr>
-                    <tr><td><strong>Machine Learning Engineer</strong></td><td class="tabular-nums">848</td><td><div class="bar-progress"><div class="bar-fill" style="width: 2.4%;"></div><span class="tabular-nums">2.4%</span></div></td></tr>
-                    <tr><td><strong>BI Analyst</strong></td><td class="tabular-nums">656</td><td><div class="bar-progress"><div class="bar-fill" style="width: 1.9%;"></div><span class="tabular-nums">1.9%</span></div></td></tr>
-                    <tr><td><strong>Cloud Engineer</strong></td><td class="tabular-nums">456</td><td><div class="bar-progress"><div class="bar-fill" style="width: 1.3%;"></div><span class="tabular-nums">1.3%</span></div></td></tr>
-                    <tr><td><strong>AI Engineer</strong></td><td class="tabular-nums">70</td><td><div class="bar-progress"><div class="bar-fill" style="width: 0.2%;"></div><span class="tabular-nums">0.2%</span></div></td></tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-            <div class="ai-chart-panel">
-              <h3 class="panel-heading">Hiring Volume by AI/Data Role</h3>
-              <div class="figure-frame">
-                <img src="/reports/figures/fig1_top_ai_roles.png" alt="Hiring volume by AI and data role" class="report-figure-img" loading="lazy">
-                <div class="figure-caption">Figure 1: Standardized AI &amp; Data role distribution (N=34,979).</div>
-              </div>
+            <div id="alerts-list-container" class="alerts-grid"></div>
+            <div style="margin-top: 22px; border-top: 1px solid var(--border-subtle); padding-top: 16px;">
+              <div class="section-title" style="margin-bottom: 10px;">Recent Alert Digest &amp; Matches</div>
+              <div id="alerts-digest-container" style="display: flex; flex-direction: column; gap: 8px;"></div>
             </div>
           </div>
         </div>
 
-        <div id="section-skills" class="glass-card ai-section-card">
-          <div class="section-title">2. Skills Analysis</div>
-          <p class="section-subtitle">
-            Evaluation of 161,793 skill extractions. SQL (50.5%) and Python (49.9%) appear in half of all postings worldwide.
-          </p>
-          <div class="ai-split-grid">
-            <div class="ai-chart-panel">
-              <h3 class="panel-heading">Overall Technical Skills Demand</h3>
-              <div class="figure-frame">
-                <img src="/reports/figures/fig2_top_skills_overall.png" alt="Top 15 technical skills requested" class="report-figure-img" loading="lazy">
-                <div class="figure-caption">Figure 2: Top 15 technical skills requested in data postings.</div>
-              </div>
-            </div>
-            <div class="ai-chart-panel">
-              <h3 class="panel-heading">Skill Penetration Heatmap</h3>
-              <div class="figure-frame">
-                <img src="/reports/figures/fig3_skills_by_role_heatmap.png" alt="Skill penetration heatmap across data roles" class="report-figure-img" loading="lazy">
-                <div class="figure-caption">Figure 3: Skill penetration across Data Scientists, ML Engineers, and Analysts.</div>
-              </div>
+        <!-- VIEW 7: MARKET & CURRENCIES -->
+        <div id="view-analytics" class="view-panel">
+          <div class="analytics-grid">
+            <div class="stat-metric-card"><div class="metric-title">Catalog Openings</div><div class="metric-value tabular-nums" id="stat-total-jobs">0</div></div>
+            <div class="stat-metric-card"><div class="metric-title">Salary Transparency Rate</div><div class="metric-value tabular-nums" id="stat-transparency">0%</div></div>
+            <div class="stat-metric-card"><div class="metric-title">Median Disclosed Salary</div><div class="metric-value tabular-nums" id="stat-median-salary">0 BDT</div></div>
+            <div class="stat-metric-card"><div class="metric-title">USD / BDT Exchange Rate</div><div class="metric-value tabular-nums">1 USD = 120 BDT</div></div>
+          </div>
+
+          <div class="glass-card" style="margin-top: 18px;">
+            <div class="section-title">Multi-Currency Conversion Table</div>
+            <div class="jobs-table-container">
+              <table class="jobs-table">
+                <thead><tr><th>Currency</th><th>Code</th><th>Rate to USD</th><th>Equivalent for $100K Annual</th><th>BDT Equivalent</th></tr></thead>
+                <tbody>
+                  <tr><td>US Dollar</td><td>USD ($)</td><td class="tabular-nums">1.00</td><td class="tabular-nums">$100,000</td><td class="tabular-nums">12,000,000 BDT</td></tr>
+                  <tr><td>Euro</td><td>EUR (&euro;)</td><td class="tabular-nums">1.08</td><td class="tabular-nums">&euro;92,592</td><td class="tabular-nums">12,000,000 BDT</td></tr>
+                  <tr><td>British Pound</td><td>GBP (&pound;)</td><td class="tabular-nums">1.28</td><td class="tabular-nums">&pound;78,125</td><td class="tabular-nums">12,000,000 BDT</td></tr>
+                  <tr><td>Singapore Dollar</td><td>SGD (S$)</td><td class="tabular-nums">0.76</td><td class="tabular-nums">S$131,578</td><td class="tabular-nums">12,000,000 BDT</td></tr>
+                  <tr><td>Indian Rupee</td><td>INR (&#8377;)</td><td class="tabular-nums">0.012</td><td class="tabular-nums">&#8377;8,400,000 (~84 LPA)</td><td class="tabular-nums">12,000,000 BDT</td></tr>
+                  <tr><td>UAE Dirham</td><td>AED</td><td class="tabular-nums">0.272</td><td class="tabular-nums">AED 367,647</td><td class="tabular-nums">12,000,000 BDT</td></tr>
+                  <tr><td>Bangladeshi Taka</td><td>BDT (Tk.)</td><td class="tabular-nums">0.0083</td><td class="tabular-nums">Tk. 12,000,000 (~1 Crore BDT)</td><td class="tabular-nums">12,000,000 BDT</td></tr>
+                </tbody>
+              </table>
             </div>
           </div>
-          <div style="margin-top: 20px;">
-            <h3 class="panel-heading">Skill Co-occurrence Clusters</h3>
-            <div class="figure-frame" style="max-width: 900px; margin: 0 auto;">
-              <img src="/reports/figures/fig9_skill_cooccurrence.png" alt="Co-occurring technical skill pairs" class="report-figure-img" loading="lazy">
-              <div class="figure-caption">Figure 4: Top co-occurring skill pairs (Python + SQL leads with 11,601 joint mentions).</div>
-            </div>
+
+          <div id="bd-analytics-panel" class="glass-card" style="margin-top: 18px;">
+            <div class="section-title">Bangladesh Market Slice (Local vs. Worldwide Remote-Eligible)</div>
+            <div id="bd-analytics-body" class="text-secondary-ui" style="font-size: 13px;">Loading Bangladesh market metrics...</div>
           </div>
         </div>
 
-        <div id="section-salaries" class="glass-card ai-section-card">
-          <div class="section-title">3. Compensation Dynamics</div>
-          <p class="section-subtitle">Benchmarks across 71,913 verified salary observations standardized to Annual USD.</p>
-          <div class="ai-split-grid">
-            <div class="ai-chart-panel">
-              <h3 class="panel-heading">Annual Compensation Distribution</h3>
-              <div class="figure-frame">
-                <img src="/reports/figures/fig4_salary_distribution.png" alt="Annual salary distribution" class="report-figure-img" loading="lazy">
-                <div class="figure-caption">Figure 5: Median $138,750, Mean $151,161.</div>
+        <!-- VIEW 8: FEATURED COMPANIES -->
+        <div id="view-companies" class="view-panel">
+          <div class="glass-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 18px;">
+              <div>
+                <div class="section-title" style="margin-bottom:4px;">Featured Global &amp; Remote-First Companies</div>
+                <p class="text-secondary-ui" style="font-size: 13px;">Verified curated directory plus live catalog employers with careers links and openings.</p>
+              </div>
+              <div style="display: flex; gap: 8px; align-items: center;">
+                <input type="text" id="company-filter-input" class="form-input" placeholder="Search company or role..." style="max-width: 240px;">
+                <select id="company-sort-select" class="form-select">
+                  <option value="name">Sort by Name (A-Z)</option>
+                  <option value="salary_desc">Sort by Highest Salary</option>
+                </select>
               </div>
             </div>
-            <div class="ai-chart-panel">
-              <h3 class="panel-heading">Seniority Multipliers</h3>
-              <div class="figure-frame">
-                <img src="/reports/figures/fig5_salary_by_experience.png" alt="Salary progression by seniority tier" class="report-figure-img" loading="lazy">
-                <div class="figure-caption">Figure 6: Annual compensation across seniority tiers.</div>
-              </div>
-            </div>
-          </div>
-          <div style="margin-top: 18px;" class="jobs-table-container">
-            <h3 class="panel-heading">Compensation by Seniority Level</h3>
-            <table class="jobs-table">
-              <thead><tr><th>Seniority Tier</th><th>Count</th><th>Mean USD</th><th>Median USD</th><th>Std Dev</th><th>BDT Equivalent (120 BDT/USD)</th></tr></thead>
-              <tbody>
-                <tr><td><strong>Entry Level</strong></td><td class="tabular-nums">2,836</td><td class="tabular-nums">$98,017</td><td class="tabular-nums"><strong>$90,188</strong></td><td class="tabular-nums">$46,903</td><td class="tabular-nums">&#2547;10,822,560</td></tr>
-                <tr><td><strong>Mid Level</strong></td><td class="tabular-nums">14,028</td><td class="tabular-nums">$136,267</td><td class="tabular-nums"><strong>$136,250</strong></td><td class="tabular-nums">$58,419</td><td class="tabular-nums">&#2547;16,350,000</td></tr>
-                <tr><td><strong>Senior</strong></td><td class="tabular-nums">52,654</td><td class="tabular-nums">$167,808</td><td class="tabular-nums"><strong>$167,800</strong></td><td class="tabular-nums">$67,314</td><td class="tabular-nums">&#2547;20,136,000</td></tr>
-                <tr><td><strong>Lead / Executive</strong></td><td class="tabular-nums">2,395</td><td class="tabular-nums">$202,080</td><td class="tabular-nums"><strong>$202,000</strong></td><td class="tabular-nums">$78,945</td><td class="tabular-nums">&#2547;24,240,000</td></tr>
-              </tbody>
-            </table>
+            <div id="companies-cards-container" class="cards-grid"></div>
           </div>
         </div>
 
-        <div id="section-remote-trend" class="glass-card ai-section-card">
-          <div class="section-title">4. Remote Work Dynamics &amp; Hiring Velocity</div>
-          <div class="ai-split-grid">
-            <div class="ai-chart-panel">
-              <h3 class="panel-heading">Workplace Model Breakdown</h3>
-              <div class="figure-frame">
-                <img src="/reports/figures/fig7_remote_work_share.png" alt="Remote work percentage breakdown" class="report-figure-img" loading="lazy">
-                <div class="figure-caption">Figure 7: 11.8% fully remote overall; Data Engineers reach 14.4%.</div>
+        <!-- VIEW 9: AI JOB MARKET ANALYTICS -->
+        <div id="view-ai-analytics" class="view-panel">
+          <div class="glass-card ai-hero-card">
+            <div class="ai-hero-inner">
+              <div class="ai-hero-text">
+                <div class="ai-badge-row">
+                  <span class="badge badge-primary">EMPIRICAL SNAPSHOT</span>
+                  <span class="badge badge-accent">34,979 POSTINGS (JAN–DEC 2023)</span>
+                  <span class="badge badge-success">71,913 SALARIES (2020–JAN 2025)</span>
+                </div>
+                <h2 class="ai-main-title">AI Job Market Analytics</h2>
+                <p class="ai-main-desc">Empirical investigation into AI, Data Science, and Machine Learning hiring trends, skill penetration, compensation benchmarks, and remote flexibility.</p>
+              </div>
+              <div class="ai-deliverables-box">
+                <div class="deliverables-title">Project Deliverables</div>
+                <div class="deliverables-grid">
+                  <a href="/api/analytics/download/notebook" class="btn btn-primary btn-sm" download="job_market_analysis.ipynb">Jupyter Notebook (.ipynb)</a>
+                  <a href="/api/analytics/download/dax" class="btn btn-secondary btn-sm" download="DAX_Measures.dax">DAX Measures (.dax)</a>
+                  <a href="/api/analytics/download/sql" class="btn btn-secondary btn-sm" download="job_market_queries.sql">SQL Queries (.sql)</a>
+                  <a href="/api/analytics/download/csv" class="btn btn-secondary btn-sm" download="ai_job_postings_cleaned.csv">Cleaned Data (.csv)</a>
+                </div>
               </div>
             </div>
-            <div class="ai-chart-panel">
-              <h3 class="panel-heading">Monthly Hiring Velocity</h3>
-              <div class="figure-frame">
-                <img src="/reports/figures/fig8_monthly_hiring_trends.png" alt="Monthly hiring velocity chart" class="report-figure-img" loading="lazy">
-                <div class="figure-caption">Figure 8: Hiring peaks in Q1 (Jan) and late Q2 (Jun).</div>
+
+            <div class="ai-kpi-ribbon">
+              <div class="ai-kpi-item"><div class="ai-kpi-val" id="ai-kpi-jobs">34,979</div><div class="ai-kpi-lbl">Total Postings Analyzed</div></div>
+              <div class="ai-kpi-item"><div class="ai-kpi-val" id="ai-kpi-salaries">71,913</div><div class="ai-kpi-lbl">Verified Salary Records</div></div>
+              <div class="ai-kpi-item"><div class="ai-kpi-val" id="ai-kpi-median-salary">$138,750</div><div class="ai-kpi-lbl">Median Annual USD (~1.66 Cr &#2547;)</div></div>
+              <div class="ai-kpi-item"><div class="ai-kpi-val" id="ai-kpi-remote-share">11.8%</div><div class="ai-kpi-lbl">100% Fully Remote Share</div></div>
+              <div class="ai-kpi-item"><div class="ai-kpi-val" id="ai-kpi-companies">18,758</div><div class="ai-kpi-lbl">Hiring Employers</div></div>
+              <div class="ai-kpi-item"><div class="ai-kpi-val" id="ai-kpi-countries">145+</div><div class="ai-kpi-lbl">Global Countries</div></div>
+            </div>
+          </div>
+
+          <div class="ai-subnav">
+            <a href="#section-roles" class="ai-subnav-link active">1. Role Demand</a>
+            <a href="#section-skills" class="ai-subnav-link">2. Technical Skills</a>
+            <a href="#section-salaries" class="ai-subnav-link">3. Compensation Dynamics</a>
+            <a href="#section-remote-trend" class="ai-subnav-link">4. Remote &amp; Velocity</a>
+            <a href="#section-questions" class="ai-subnav-link">5. Research Insights</a>
+            <a href="#section-powerbi" class="ai-subnav-link">6. Power BI &amp; SQL</a>
+          </div>
+
+          <div id="section-roles" class="glass-card ai-section-card">
+            <div class="section-title">1. Role Demand &amp; Hiring Distribution</div>
+            <p class="section-subtitle">Over 85% of global AI &amp; Data requisitions focus on Data Engineers (31.0%), Data Analysts (28.4%), and Data Scientists (25.6%).</p>
+            <div class="ai-split-grid">
+              <div class="ai-table-panel">
+                <h3 class="panel-heading">Role Distribution Ranking</h3>
+                <div id="ai-roles-table-container">
+                  <table class="jobs-table">
+                    <thead><tr><th>Role Title</th><th>Openings</th><th>Market Share (%)</th></tr></thead>
+                    <tbody>
+                      <tr><td><strong>Data Engineer</strong></td><td class="tabular-nums">10,852</td><td><div class="bar-progress"><div class="bar-fill" style="width: 31%;"></div><span class="tabular-nums">31.0%</span></div></td></tr>
+                      <tr><td><strong>Data Analyst</strong></td><td class="tabular-nums">9,939</td><td><div class="bar-progress"><div class="bar-fill" style="width: 28.4%;"></div><span class="tabular-nums">28.4%</span></div></td></tr>
+                      <tr><td><strong>Data Scientist</strong></td><td class="tabular-nums">8,966</td><td><div class="bar-progress"><div class="bar-fill" style="width: 25.6%;"></div><span class="tabular-nums">25.6%</span></div></td></tr>
+                      <tr><td><strong>Software Engineer (Data/AI)</strong></td><td class="tabular-nums">1,698</td><td><div class="bar-progress"><div class="bar-fill" style="width: 4.8%;"></div><span class="tabular-nums">4.8%</span></div></td></tr>
+                      <tr><td><strong>Business Analyst</strong></td><td class="tabular-nums">1,488</td><td><div class="bar-progress"><div class="bar-fill" style="width: 4.2%;"></div><span class="tabular-nums">4.2%</span></div></td></tr>
+                      <tr><td><strong>Machine Learning Engineer</strong></td><td class="tabular-nums">848</td><td><div class="bar-progress"><div class="bar-fill" style="width: 2.4%;"></div><span class="tabular-nums">2.4%</span></div></td></tr>
+                      <tr><td><strong>BI Analyst</strong></td><td class="tabular-nums">656</td><td><div class="bar-progress"><div class="bar-fill" style="width: 1.9%;"></div><span class="tabular-nums">1.9%</span></div></td></tr>
+                      <tr><td><strong>Cloud Engineer</strong></td><td class="tabular-nums">456</td><td><div class="bar-progress"><div class="bar-fill" style="width: 1.3%;"></div><span class="tabular-nums">1.3%</span></div></td></tr>
+                      <tr><td><strong>AI Engineer</strong></td><td class="tabular-nums">70</td><td><div class="bar-progress"><div class="bar-fill" style="width: 0.2%;"></div><span class="tabular-nums">0.2%</span></div></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="ai-chart-panel">
+                <h3 class="panel-heading">Hiring Volume by AI/Data Role</h3>
+                <div class="figure-frame">
+                  <img src="/reports/figures/fig1_top_ai_roles.png" alt="Hiring volume by AI and data role" class="report-figure-img" loading="lazy">
+                  <div class="figure-caption">Figure 1: Standardized AI &amp; Data role distribution (N=34,979).</div>
+                </div>
               </div>
             </div>
           </div>
-        </div>
 
-        <div id="section-questions" class="glass-card ai-section-card">
-          <div class="section-title">5. Empirical Answers to Core Research Questions</div>
-          <div class="ai-qa-grid">
-            <div class="ai-qa-card"><div class="qa-badge">Question 1</div><h3 class="qa-title">Which AI/data roles appear most frequently?</h3><p class="qa-answer"><strong>Data Engineer (31.02%)</strong>, <strong>Data Analyst (28.41%)</strong>, and <strong>Data Scientist (25.63%)</strong> comprise <strong>85.06%</strong> of postings.</p></div>
-            <div class="ai-qa-card"><div class="qa-badge">Question 2</div><h3 class="qa-title">Which skills are most demanded?</h3><p class="qa-answer"><strong>SQL (50.46%)</strong> and <strong>Python (49.90%)</strong> lead, followed by AWS (19.05%), Azure (17.64%), Tableau (15.95%), and Power BI (15.10%).</p></div>
-            <div class="ai-qa-card"><div class="qa-badge">Question 3</div><h3 class="qa-title">Which locations have the most opportunities?</h3><p class="qa-answer">The <strong>United States (23.13%)</strong> leads globally, followed by India (8.55%), UK (6.53%), France (6.32%), and Germany (4.01%).</p></div>
-            <div class="ai-qa-card"><div class="qa-badge">Question 4</div><h3 class="qa-title">How does experience relate to salary?</h3><p class="qa-answer">Entry $90,188 &rarr; Mid $136,250 (+51%) &rarr; Senior $167,800 (+86%) &rarr; Lead/Executive $202,000 (+124%).</p></div>
-            <div class="ai-qa-card"><div class="qa-badge">Question 5</div><h3 class="qa-title">Which skills commonly appear together?</h3><p class="qa-answer"><strong>Python + SQL</strong> leads (11,601 joint mentions), paired with Python + AWS, SQL + BI tools, and Python + PyTorch.</p></div>
-            <div class="ai-qa-card"><div class="qa-badge">Question 6</div><h3 class="qa-title">How common are remote roles?</h3><p class="qa-answer"><strong>11.79%</strong> are advertised as 100% Fully Remote; Data Engineers see the highest remote availability (14.44%).</p></div>
+          <div id="section-skills" class="glass-card ai-section-card">
+            <div class="section-title">2. Skills Analysis</div>
+            <p class="section-subtitle">Evaluation of 161,793 skill extractions. SQL (50.5%) and Python (49.9%) appear in half of all postings worldwide.</p>
+            <div class="ai-split-grid">
+              <div class="ai-chart-panel">
+                <h3 class="panel-heading">Overall Technical Skills Demand</h3>
+                <div class="figure-frame"><img src="/reports/figures/fig2_top_skills_overall.png" alt="Top 15 technical skills requested" class="report-figure-img" loading="lazy"><div class="figure-caption">Figure 2: Top 15 technical skills requested in data postings.</div></div>
+              </div>
+              <div class="ai-chart-panel">
+                <h3 class="panel-heading">Skill Penetration Heatmap</h3>
+                <div class="figure-frame"><img src="/reports/figures/fig3_skills_by_role_heatmap.png" alt="Skill penetration heatmap across data roles" class="report-figure-img" loading="lazy"><div class="figure-caption">Figure 3: Skill penetration across Data Scientists, ML Engineers, and Analysts.</div></div>
+              </div>
+            </div>
+            <div style="margin-top: 18px;">
+              <h3 class="panel-heading">Skill Co-occurrence Clusters</h3>
+              <div class="figure-frame" style="max-width: 900px; margin: 0 auto;"><img src="/reports/figures/fig9_skill_cooccurrence.png" alt="Co-occurring technical skill pairs" class="report-figure-img" loading="lazy"><div class="figure-caption">Figure 4: Top co-occurring skill pairs (Python + SQL leads with 11,601 joint mentions).</div></div>
+            </div>
           </div>
-        </div>
 
-        <div id="section-powerbi" class="glass-card ai-section-card">
-          <div class="section-title">6. Power BI Model &amp; SQL Architecture</div>
-          <div class="ai-split-grid">
-            <div class="ai-chart-panel">
-              <h3 class="panel-heading">Power BI DAX Measures</h3>
-              <div class="code-preview-box">
-                <pre><code>Total Jobs = COUNTROWS('Fact_JobPostings')
+          <div id="section-salaries" class="glass-card ai-section-card">
+            <div class="section-title">3. Compensation Dynamics</div>
+            <p class="section-subtitle">Benchmarks across 71,913 verified salary observations standardized to Annual USD.</p>
+            <div class="ai-split-grid">
+              <div class="ai-chart-panel">
+                <h3 class="panel-heading">Annual Compensation Distribution</h3>
+                <div class="figure-frame"><img src="/reports/figures/fig4_salary_distribution.png" alt="Annual salary distribution" class="report-figure-img" loading="lazy"><div class="figure-caption">Figure 5: Median $138,750, Mean $151,161.</div></div>
+              </div>
+              <div class="ai-chart-panel">
+                <h3 class="panel-heading">Seniority Multipliers</h3>
+                <div class="figure-frame"><img src="/reports/figures/fig5_salary_by_experience.png" alt="Salary progression by seniority tier" class="report-figure-img" loading="lazy"><div class="figure-caption">Figure 6: Annual compensation across seniority tiers.</div></div>
+              </div>
+            </div>
+            <div style="margin-top: 18px;" class="jobs-table-container">
+              <h3 class="panel-heading">Compensation by Seniority Level</h3>
+              <table class="jobs-table">
+                <thead><tr><th>Seniority Tier</th><th>Count</th><th>Mean USD</th><th>Median USD</th><th>Std Dev</th><th>BDT Equivalent (120 BDT/USD)</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>Entry Level</strong></td><td class="tabular-nums">2,836</td><td class="tabular-nums">$98,017</td><td class="tabular-nums"><strong>$90,188</strong></td><td class="tabular-nums">$46,903</td><td class="tabular-nums">&#2547;10,822,560</td></tr>
+                  <tr><td><strong>Mid Level</strong></td><td class="tabular-nums">14,028</td><td class="tabular-nums">$136,267</td><td class="tabular-nums"><strong>$136,250</strong></td><td class="tabular-nums">$58,419</td><td class="tabular-nums">&#2547;16,350,000</td></tr>
+                  <tr><td><strong>Senior</strong></td><td class="tabular-nums">52,654</td><td class="tabular-nums">$167,808</td><td class="tabular-nums"><strong>$167,800</strong></td><td class="tabular-nums">$67,314</td><td class="tabular-nums">&#2547;20,136,000</td></tr>
+                  <tr><td><strong>Lead / Executive</strong></td><td class="tabular-nums">2,395</td><td class="tabular-nums">$202,080</td><td class="tabular-nums"><strong>$202,000</strong></td><td class="tabular-nums">$78,945</td><td class="tabular-nums">&#2547;24,240,000</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="section-remote-trend" class="glass-card ai-section-card">
+            <div class="section-title">4. Remote Work Dynamics &amp; Hiring Velocity</div>
+            <div class="ai-split-grid">
+              <div class="ai-chart-panel">
+                <h3 class="panel-heading">Workplace Model Breakdown</h3>
+                <div class="figure-frame"><img src="/reports/figures/fig7_remote_work_share.png" alt="Remote work percentage breakdown" class="report-figure-img" loading="lazy"><div class="figure-caption">Figure 7: 11.8% fully remote overall; Data Engineers reach 14.4%.</div></div>
+              </div>
+              <div class="ai-chart-panel">
+                <h3 class="panel-heading">Monthly Hiring Velocity</h3>
+                <div class="figure-frame"><img src="/reports/figures/fig8_monthly_hiring_trends.png" alt="Monthly hiring velocity chart" class="report-figure-img" loading="lazy"><div class="figure-caption">Figure 8: Hiring peaks in Q1 (Jan) and late Q2 (Jun).</div></div>
+              </div>
+            </div>
+          </div>
+
+          <div id="section-questions" class="glass-card ai-section-card">
+            <div class="section-title">5. Empirical Answers to Core Research Questions</div>
+            <div class="ai-qa-grid">
+              <div class="ai-qa-card"><div class="qa-badge">Question 1</div><h3 class="qa-title">Which AI/data roles appear most frequently?</h3><p class="qa-answer"><strong>Data Engineer (31.02%)</strong>, <strong>Data Analyst (28.41%)</strong>, and <strong>Data Scientist (25.63%)</strong> comprise <strong>85.06%</strong> of postings.</p></div>
+              <div class="ai-qa-card"><div class="qa-badge">Question 2</div><h3 class="qa-title">Which skills are most demanded?</h3><p class="qa-answer"><strong>SQL (50.46%)</strong> and <strong>Python (49.90%)</strong> lead, followed by AWS (19.05%), Azure (17.64%), Tableau (15.95%), and Power BI (15.10%).</p></div>
+              <div class="ai-qa-card"><div class="qa-badge">Question 3</div><h3 class="qa-title">Which locations have the most opportunities?</h3><p class="qa-answer">The <strong>United States (23.13%)</strong> leads globally, followed by India (8.55%), UK (6.53%), France (6.32%), and Germany (4.01%).</p></div>
+              <div class="ai-qa-card"><div class="qa-badge">Question 4</div><h3 class="qa-title">How does experience relate to salary?</h3><p class="qa-answer">Entry $90,188 &rarr; Mid $136,250 (+51%) &rarr; Senior $167,800 (+86%) &rarr; Lead/Executive $202,000 (+124%).</p></div>
+              <div class="ai-qa-card"><div class="qa-badge">Question 5</div><h3 class="qa-title">Which skills commonly appear together?</h3><p class="qa-answer"><strong>Python + SQL</strong> leads (11,601 joint mentions), paired with Python + AWS, SQL + BI tools, and Python + PyTorch.</p></div>
+              <div class="ai-qa-card"><div class="qa-badge">Question 6</div><h3 class="qa-title">How common are remote roles?</h3><p class="qa-answer"><strong>11.79%</strong> are advertised as 100% Fully Remote; Data Engineers see the highest remote availability (14.44%).</p></div>
+            </div>
+          </div>
+
+          <div id="section-powerbi" class="glass-card ai-section-card">
+            <div class="section-title">6. Power BI Model &amp; SQL Architecture</div>
+            <div class="ai-split-grid">
+              <div class="ai-chart-panel">
+                <h3 class="panel-heading">Power BI DAX Measures</h3>
+                <div class="code-preview-box"><pre><code>Total Jobs = COUNTROWS('Fact_JobPostings')
 Remote Job % = DIVIDE(CALCULATE(COUNTROWS('Fact_JobPostings'), 'Fact_JobPostings'[work_model] = "Remote"), [Total Jobs], 0)
-Avg Salary USD = AVERAGE('Fact_JobPostings'[salary_usd])</code></pre>
+Avg Salary USD = AVERAGE('Fact_JobPostings'[salary_usd])</code></pre></div>
+                <div style="margin-top: 10px; display: flex; gap: 8px;">
+                  <a href="/api/analytics/download/dax" class="btn btn-secondary btn-sm" download="DAX_Measures.dax">Download DAX</a>
+                  <a href="/api/analytics/download/powerbi" class="btn btn-primary btn-sm" download="dashboard.pbix">Download Power BI</a>
+                </div>
               </div>
-              <div style="margin-top: 10px; display: flex; gap: 8px;">
-                <a href="/api/analytics/download/dax" class="btn btn-secondary btn-sm" download="DAX_Measures.dax">Download DAX</a>
-                <a href="/api/analytics/download/powerbi" class="btn btn-primary btn-sm" download="dashboard.pbix">Download Power BI</a>
-              </div>
-            </div>
-            <div class="ai-chart-panel">
-              <h3 class="panel-heading">SQL Query Suite</h3>
-              <div class="code-preview-box">
-                <pre><code>SELECT standardized_title, COUNT(*) AS total_postings
+              <div class="ai-chart-panel">
+                <h3 class="panel-heading">SQL Query Suite</h3>
+                <div class="code-preview-box"><pre><code>SELECT standardized_title, COUNT(*) AS total_postings
 FROM ai_jobs
 GROUP BY standardized_title
-ORDER BY total_postings DESC;</code></pre>
-              </div>
-              <div style="margin-top: 10px;">
-                <a href="/api/analytics/download/sql" class="btn btn-primary btn-sm" download="job_market_queries.sql">Download SQL Queries</a>
+ORDER BY total_postings DESC;</code></pre></div>
+                <div style="margin-top: 10px;"><a href="/api/analytics/download/sql" class="btn btn-primary btn-sm" download="job_market_queries.sql">Download SQL Queries</a></div>
               </div>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- VIEW 10: SOURCE HEALTH DIAGNOSTIC DASHBOARD -->
-      <div id="view-source-health" class="view-panel">
-        <div class="glass-card">
-          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 18px;">
-            <div>
-              <div class="section-title" style="margin-bottom:4px;">Source Health Diagnostic Dashboard</div>
-              <p class="text-secondary-ui" style="font-size: 13px;">
-                Real-time ingestion telemetry, endpoint statuses, and harvest metrics across registered job sources.
-              </p>
-            </div>
-            <div style="display: flex; gap: 8px; align-items: center;">
-              <button type="button" id="btn-trigger-pipeline" class="btn btn-primary btn-sm">Run Ingestion Pipeline</button>
-              <button type="button" id="btn-refresh-health" class="btn btn-secondary btn-sm">Refresh Status</button>
-            </div>
-          </div>
-
-          <div class="analytics-grid" style="margin-bottom: 18px;">
-            <div class="stat-card">
-              <div class="metric-title">Total Registered</div>
-              <div id="health-total-sources" class="metric-value tabular-nums">73</div>
-            </div>
-            <div class="stat-card">
-              <div class="metric-title text-success-ui">Active Endpoints</div>
-              <div id="health-active-sources" class="metric-value tabular-nums text-success-ui">0</div>
-            </div>
-            <div class="stat-card">
-              <div class="metric-title text-warn-ui">Partial Endpoints</div>
-              <div id="health-partial-sources" class="metric-value tabular-nums text-warn-ui">0</div>
-            </div>
-            <div class="stat-card">
-              <div class="metric-title">Unavailable / Blocked</div>
-              <div id="health-unavailable-sources" class="metric-value tabular-nums text-muted-ui">0</div>
-            </div>
-            <div class="stat-card">
-              <div class="metric-title text-accent-ui">Jobs Ingested</div>
-              <div id="health-jobs-ingested" class="metric-value tabular-nums text-accent-ui">0</div>
-            </div>
-            <div class="stat-card">
-              <div class="metric-title text-info-ui">Jobs Deduplicated</div>
-              <div id="health-jobs-deduped" class="metric-value tabular-nums text-info-ui">0</div>
-            </div>
-          </div>
-
-          <div class="source-category-tabs" id="source-cat-filters" style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px;">
-            <button type="button" class="source-cat-btn active" data-cat="ALL">All Categories</button>
-            <button type="button" class="source-cat-btn" data-cat="Global Job Boards">Global Job Boards</button>
-            <button type="button" class="source-cat-btn" data-cat="Remote Job Boards">Remote Job Boards</button>
-            <button type="button" class="source-cat-btn" data-cat="ATS / Career Systems">ATS / Career Systems</button>
-            <button type="button" class="source-cat-btn" data-cat="Company Careers">Company Careers</button>
-            <button type="button" class="source-cat-btn" data-cat="Regional Sources">Regional Sources</button>
-            <button type="button" class="source-cat-btn" data-cat="Government Sources">Government Sources</button>
-            <button type="button" class="source-cat-btn" data-cat="Bangladesh Sources">Bangladesh Sources</button>
-          </div>
-
-          <div id="pipeline-status-banner" style="display: none; padding: 10px 14px; border-radius: 6px; margin-bottom: 14px; font-size: 12.5px;"></div>
-
-          <div class="jobs-table-container">
-            <table class="jobs-table" id="sources-health-table">
-              <thead>
-                <tr>
-                  <th>Source Name &amp; Platform</th>
-                  <th>Category</th>
-                  <th>Type &amp; Access</th>
-                  <th>Status</th>
-                  <th>Jobs Ingested</th>
-                  <th>Deduped</th>
-                  <th>HTTP</th>
-                  <th>Last Success</th>
-                  <th>Diagnostic / Error Details</th>
-                </tr>
-              </thead>
-              <tbody id="sources-health-tbody"></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Modals -->
-    <div id="bookmarklet-modal" class="modal-backdrop">
-      <div class="modal-window">
-        <div class="modal-header">
-          <h3>1-Click LinkedIn Ingestion Bookmarklet</h3>
-          <button type="button" id="btn-close-bookmarklet" class="close-btn" aria-label="Close">&times;</button>
-        </div>
-        <p class="text-secondary-ui" style="font-size: 13px; margin-bottom: 14px;">
-          Drag the button below onto your browser's Bookmarks bar to ingest any LinkedIn opening in one click:
-        </p>
-        <div style="text-align: center; margin: 18px 0;">
-          <a id="draggable-bookmarklet" href="#" class="btn btn-primary" style="cursor: move;">Save to Job Analyzer</a>
-        </div>
-      </div>
-    </div>
-
-    <div id="linkedin-modal" class="modal-backdrop">
-      <div class="modal-window">
-        <div class="modal-header">
-          <div>
-            <h3>Paste Job Post (LinkedIn / Facebook)</h3>
-            <p class="text-muted-ui" style="font-size: 12px; margin-top: 2px;">ToS-Compliant Manual &amp; API Ingestion</p>
-          </div>
-          <button type="button" id="btn-close-modal" class="close-btn" aria-label="Close">&times;</button>
-        </div>
-        <div class="surface-well text-secondary-ui" style="margin-bottom: 12px; font-size: 12px;">
-          <strong>Policy Note:</strong> Manual paste or official partner APIs ensure full platform ToS compliance.
-        </div>
-        <div class="form-group">
-          <label for="paste-source-select">Select Source Platform</label>
-          <select id="paste-source-select" class="form-select">
-            <option value="linkedin" selected>LinkedIn Job Post / JSON-LD</option>
-            <option value="facebook">Facebook Group / Page Post</option>
-          </select>
-        </div>
-        <textarea id="linkedin-paste-text" class="paste-textarea" placeholder="Paste the job description, hiring post, or JSON-LD here..."></textarea>
-        <div style="display: flex; justify-content: flex-end; gap: 8px;">
-          <button type="button" id="btn-cancel-paste" class="btn btn-secondary">Cancel</button>
-          <button type="button" id="btn-submit-paste" class="btn btn-primary">Score &amp; Ingest Job</button>
-        </div>
-      </div>
-    </div>
-
-    <div id="track-modal" class="modal-backdrop">
-      <div class="modal-window">
-        <div class="modal-header">
-          <h3 id="track-modal-title">Update Application Status</h3>
-          <button type="button" id="btn-close-track-modal" class="close-btn" aria-label="Close">&times;</button>
-        </div>
-        <input type="hidden" id="track-modal-job-id">
-        <div class="form-group">
-          <label for="track-modal-status">Stage</label>
-          <select id="track-modal-status" class="form-select">
-            <option value="Saved">Saved</option>
-            <option value="Planning to Apply">Planning to Apply</option>
-            <option value="Applied">Applied</option>
-            <option value="Interview">Interview</option>
-            <option value="Technical Test">Technical Test</option>
-            <option value="Offer">Offer</option>
-            <option value="Rejected">Rejected</option>
-            <option value="Withdrawn">Withdrawn</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label for="track-modal-recruiter">Recruiter / Contact</label>
-          <input type="text" id="track-modal-recruiter" class="form-input" placeholder="e.g. Jane Doe (Tech Recruiter)">
-        </div>
-        <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px;">
-          <div class="form-group"><label for="track-modal-app-date">Applied Date</label><input type="date" id="track-modal-app-date" class="form-input"></div>
-          <div class="form-group"><label for="track-modal-interview-date">Interview Date</label><input type="date" id="track-modal-interview-date" class="form-input"></div>
-          <div class="form-group"><label for="track-modal-followup-date">Follow-up Date</label><input type="date" id="track-modal-followup-date" class="form-input"></div>
-        </div>
-        <div class="form-group">
-          <label for="track-modal-notes">Notes &amp; Follow-up</label>
-          <textarea id="track-modal-notes" class="paste-textarea" style="height: 80px;" placeholder="Interview notes, salary discussed, next actions..."></textarea>
-        </div>
-        <div style="display: flex; justify-content: flex-end; gap: 8px;">
-          <button type="button" id="btn-cancel-track" class="btn btn-secondary">Cancel</button>
-          <button type="button" id="btn-save-track" class="btn btn-primary">Save Stage</button>
-        </div>
-      </div>
-    </div>
-
-    <div id="apply-flow-modal" class="modal-backdrop">
-      <div class="modal-window apply-modal-window">
-        <div class="modal-header">
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <div id="apply-modal-platform-icon" class="platform-icon-badge" aria-hidden="true">&#127760;</div>
-            <div>
-              <h3 id="apply-modal-title">Application Flow Assistant</h3>
-              <p id="apply-modal-subtitle" class="text-secondary-ui" style="font-size: 12px; margin-top: 2px;">Intelligent ATS &amp; Platform Flow Resolver</p>
-            </div>
-          </div>
-          <button type="button" id="btn-close-apply-modal" class="close-btn" aria-label="Close">&times;</button>
-        </div>
-
-        <div class="apply-modal-body" style="padding: 16px 20px;">
-          <div class="apply-job-header-card">
-            <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px;">
+        <!-- VIEW 10: SOURCE HEALTH DIAGNOSTIC DASHBOARD -->
+        <div id="view-source-health" class="view-panel">
+          <div class="glass-card">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 18px;">
               <div>
-                <h3 id="apply-job-title" class="text-primary-ui" style="font-size: 15px; font-weight: 700; margin-bottom: 3px;">Role Title</h3>
-                <div class="text-secondary-ui" style="font-size: 12.5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                  <strong id="apply-job-company">Company</strong>
-                  <span>&middot;</span>
-                  <span id="apply-job-location">Location</span>
-                  <span>&middot;</span>
-                  <span id="apply-job-salary" class="text-success-ui" style="font-weight: 600;">Salary</span>
-                </div>
+                <div class="section-title" style="margin-bottom:4px;">Source Health Diagnostic Dashboard</div>
+                <p class="text-secondary-ui" style="font-size: 13px;">Real-time ingestion telemetry, endpoint statuses, and harvest metrics across registered job sources.</p>
               </div>
-              <div id="apply-type-badge-container"><span id="apply-type-badge" class="badge badge-primary">EXTERNAL ATS</span></div>
+              <div style="display: flex; gap: 8px; align-items: center;">
+                <button type="button" id="btn-trigger-pipeline" class="btn btn-primary btn-sm">Run Ingestion Pipeline</button>
+                <button type="button" id="btn-refresh-health" class="btn btn-secondary btn-sm">Refresh Status</button>
+              </div>
+            </div>
+
+            <div class="analytics-grid" style="margin-bottom: 18px;">
+              <div class="stat-card"><div class="metric-title">Total Registered</div><div id="health-total-sources" class="metric-value tabular-nums">73</div></div>
+              <div class="stat-card"><div class="metric-title text-success-ui">Active Endpoints</div><div id="health-active-sources" class="metric-value tabular-nums text-success-ui">0</div></div>
+              <div class="stat-card"><div class="metric-title text-warn-ui">Partial Endpoints</div><div id="health-partial-sources" class="metric-value tabular-nums text-warn-ui">0</div></div>
+              <div class="stat-card"><div class="metric-title">Unavailable / Blocked</div><div id="health-unavailable-sources" class="metric-value tabular-nums text-muted-ui">0</div></div>
+              <div class="stat-card"><div class="metric-title text-accent-ui">Jobs Ingested</div><div id="health-jobs-ingested" class="metric-value tabular-nums text-accent-ui">0</div></div>
+              <div class="stat-card"><div class="metric-title text-info-ui">Jobs Deduplicated</div><div id="health-jobs-deduped" class="metric-value tabular-nums text-info-ui">0</div></div>
+            </div>
+
+            <div class="source-category-tabs" id="source-cat-filters" style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px;">
+              <button type="button" class="source-cat-btn active" data-cat="ALL">All Categories</button>
+              <button type="button" class="source-cat-btn" data-cat="Global Job Boards">Global Job Boards</button>
+              <button type="button" class="source-cat-btn" data-cat="Remote Job Boards">Remote Job Boards</button>
+              <button type="button" class="source-cat-btn" data-cat="ATS / Career Systems">ATS / Career Systems</button>
+              <button type="button" class="source-cat-btn" data-cat="Company Careers">Company Careers</button>
+              <button type="button" class="source-cat-btn" data-cat="Regional Sources">Regional Sources</button>
+              <button type="button" class="source-cat-btn" data-cat="Government Sources">Government Sources</button>
+              <button type="button" class="source-cat-btn" data-cat="Bangladesh Sources">Bangladesh Sources</button>
+            </div>
+
+            <div id="pipeline-status-banner" style="display: none; padding: 10px 14px; border-radius: 6px; margin-bottom: 14px; font-size: 12.5px;"></div>
+
+            <div class="jobs-table-container">
+              <table class="jobs-table" id="sources-health-table">
+                <thead>
+                  <tr>
+                    <th>Source Name &amp; Platform</th>
+                    <th>Category</th>
+                    <th>Type &amp; Access</th>
+                    <th>Status</th>
+                    <th>Jobs Ingested</th>
+                    <th>Deduped</th>
+                    <th>HTTP</th>
+                    <th>Last Success</th>
+                    <th>Diagnostic / Error Details</th>
+                  </tr>
+                </thead>
+                <tbody id="sources-health-tbody"></tbody>
+              </table>
             </div>
           </div>
-
-          <div id="apply-alert-box" class="apply-alert-banner" style="display: none;">
-            <div id="apply-alert-icon" aria-hidden="true">!</div>
-            <div id="apply-alert-text">Platform authentication or verification detected.</div>
-          </div>
-
-          <div id="trust-panel-container" class="apply-section">
-            <div class="text-muted-ui" style="font-size: 12px;">Loading trust verification, score breakdown, and canonical salary...</div>
-          </div>
-
-          <div class="apply-section">
-            <div class="apply-section-header">
-              <span>Application Workflow Guide (<span id="apply-platform-name">Platform</span>)</span>
-            </div>
-            <ol id="apply-steps-list" class="apply-steps-timeline"></ol>
-          </div>
-
-          <div class="apply-section">
-            <div class="apply-section-header" style="justify-content: space-between;">
-              <span>Preserved Application Data &amp; Tailored Pitch</span>
-              <button type="button" id="btn-copy-pitch" class="btn btn-secondary btn-xs">Copy Pitch</button>
-            </div>
-            <textarea id="apply-preserved-pitch" class="paste-textarea" style="height: 88px; font-size: 12px;" readonly></textarea>
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; flex-wrap: wrap; gap: 8px;">
-              <div id="apply-skills-tags" class="job-skills"></div>
-              <button type="button" id="btn-copy-skills" class="btn btn-secondary btn-xs">Copy Skills</button>
-            </div>
-          </div>
-
-          <div class="apply-canonical-preview">
-            <span class="text-muted-ui" style="font-size: 12px; text-transform: uppercase; font-weight: 700;">Destination:</span>
-            <span id="apply-canonical-url-text" class="canonical-url-link">https://...</span>
-          </div>
-          <div id="apply-fallback-links" class="apply-fallback-row" style="display: none;"></div>
         </div>
-
-        <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border-subtle); background: var(--bg-elevated);">
-          <div style="display: flex; gap: 8px;">
-            <button type="button" id="btn-apply-mark-applied" class="btn btn-secondary btn-sm">Mark Applied</button>
-            <button type="button" id="btn-apply-mark-planning" class="btn btn-secondary btn-sm">Plan to Apply</button>
-          </div>
-          <div style="display: flex; gap: 8px;">
-            <button type="button" id="btn-cancel-apply" class="btn btn-secondary btn-sm">Close</button>
-            <a id="btn-proceed-application" href="#" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" class="btn btn-primary btn-sm">
-              Proceed to Application &#8599;
-            </a>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div id="resume-modal" class="modal-backdrop">
-      <div class="modal-window">
-        <div class="modal-header">
-          <div>
-            <h3>Import CV / Resume &amp; Skill-Gap Analysis</h3>
-            <p class="text-muted-ui" style="font-size: 12px; margin-top: 2px;">Extracts skills &amp; experience and benchmarks against market demand</p>
-          </div>
-          <button type="button" id="btn-close-resume-modal" class="close-btn" aria-label="Close">&times;</button>
-        </div>
-        <div class="form-group">
-          <label for="resume-file-input">Upload .txt/.md CV or paste resume text below:</label>
-          <input type="file" id="resume-file-input" accept=".txt,.md" class="form-input">
-        </div>
-        <textarea id="resume-paste-text" class="paste-textarea" style="height:150px;" placeholder="Paste your CV/resume text here..."></textarea>
-        <div id="resume-parse-result" class="surface-well text-success-ui" style="display:none; margin-bottom:10px; font-size:12px;"></div>
-        <div style="display:flex; justify-content:flex-end; gap:8px;">
-          <button type="button" id="btn-cancel-resume" class="btn btn-secondary">Close</button>
-          <button type="button" id="btn-submit-resume" class="btn btn-primary">Extract &amp; Apply to Profile</button>
-        </div>
-      </div>
-    </div>
-
-    <div id="company-detail-modal" class="modal-backdrop">
-      <div class="modal-window apply-modal-window">
-        <div class="modal-header">
-          <div>
-            <h3 id="company-modal-title">Company Profile</h3>
-            <p id="company-modal-subtitle" class="text-muted-ui" style="font-size: 12px; margin-top: 2px;">Live verified openings &amp; hiring profile</p>
-          </div>
-          <button type="button" id="btn-close-company-modal" class="close-btn" aria-label="Close">&times;</button>
-        </div>
-        <div id="company-modal-body" style="padding:16px 20px; max-height:70vh; overflow-y:auto;"></div>
       </div>
     </div>
   </div>
 
-  <script src="/autocomplete.js?v=4.2.0"></script>
-  <script src="/app.js?v=4.2.0"></script>
+  <!-- Modals -->
+  <div id="bookmarklet-modal" class="modal-backdrop">
+    <div class="modal-window">
+      <div class="modal-header">
+        <h3>1-Click LinkedIn Ingestion Bookmarklet</h3>
+        <button type="button" id="btn-close-bookmarklet" class="close-btn" aria-label="Close">&times;</button>
+      </div>
+      <p class="text-secondary-ui" style="font-size: 13px; margin-bottom: 14px;">Drag the button below onto your browser's Bookmarks bar to ingest any LinkedIn opening in one click:</p>
+      <div style="text-align: center; margin: 18px 0;"><a id="draggable-bookmarklet" href="#" class="btn btn-primary" style="cursor: move;">Save to Job Analyzer</a></div>
+    </div>
+  </div>
+
+  <div id="linkedin-modal" class="modal-backdrop">
+    <div class="modal-window">
+      <div class="modal-header">
+        <div><h3>Paste Job Post (LinkedIn / Facebook)</h3><p class="text-muted-ui" style="font-size: 12px; margin-top: 2px;">ToS-Compliant Manual &amp; API Ingestion</p></div>
+        <button type="button" id="btn-close-modal" class="close-btn" aria-label="Close">&times;</button>
+      </div>
+      <div class="surface-well text-secondary-ui" style="margin-bottom: 12px; font-size: 12px;"><strong>Policy Note:</strong> Manual paste or official partner APIs ensure full platform ToS compliance.</div>
+      <div class="form-group"><label for="paste-source-select">Select Source Platform</label><select id="paste-source-select" class="form-select"><option value="linkedin" selected>LinkedIn Job Post / JSON-LD</option><option value="facebook">Facebook Group / Page Post</option></select></div>
+      <textarea id="linkedin-paste-text" class="paste-textarea" placeholder="Paste the job description, hiring post, or JSON-LD here..."></textarea>
+      <div style="display: flex; justify-content: flex-end; gap: 8px;"><button type="button" id="btn-cancel-paste" class="btn btn-secondary">Cancel</button><button type="button" id="btn-submit-paste" class="btn btn-primary">Score &amp; Ingest Job</button></div>
+    </div>
+  </div>
+
+  <div id="track-modal" class="modal-backdrop">
+    <div class="modal-window">
+      <div class="modal-header"><h3 id="track-modal-title">Update Application Status</h3><button type="button" id="btn-close-track-modal" class="close-btn" aria-label="Close">&times;</button></div>
+      <input type="hidden" id="track-modal-job-id">
+      <div class="form-group"><label for="track-modal-status">Stage</label><select id="track-modal-status" class="form-select"><option value="Saved">Saved</option><option value="Planning to Apply">Planning to Apply</option><option value="Applied">Applied</option><option value="Interview">Interview</option><option value="Technical Test">Technical Test</option><option value="Offer">Offer</option><option value="Rejected">Rejected</option><option value="Withdrawn">Withdrawn</option></select></div>
+      <div class="form-group"><label for="track-modal-recruiter">Recruiter / Contact</label><input type="text" id="track-modal-recruiter" class="form-input" placeholder="e.g. Jane Doe (Tech Recruiter)"></div>
+      <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px;">
+        <div class="form-group"><label for="track-modal-app-date">Applied Date</label><input type="date" id="track-modal-app-date" class="form-input"></div>
+        <div class="form-group"><label for="track-modal-interview-date">Interview Date</label><input type="date" id="track-modal-interview-date" class="form-input"></div>
+        <div class="form-group"><label for="track-modal-followup-date">Follow-up Date</label><input type="date" id="track-modal-followup-date" class="form-input"></div>
+      </div>
+      <div class="form-group"><label for="track-modal-notes">Notes &amp; Follow-up</label><textarea id="track-modal-notes" class="paste-textarea" style="height: 80px;" placeholder="Interview notes, salary discussed, next actions..."></textarea></div>
+      <div style="display: flex; justify-content: flex-end; gap: 8px;"><button type="button" id="btn-cancel-track" class="btn btn-secondary">Cancel</button><button type="button" id="btn-save-track" class="btn btn-primary">Save Stage</button></div>
+    </div>
+  </div>
+
+  <div id="apply-flow-modal" class="modal-backdrop">
+    <div class="modal-window apply-modal-window">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <div id="apply-modal-platform-icon" class="platform-icon-badge" aria-hidden="true">&#127760;</div>
+          <div><h3 id="apply-modal-title">Application Flow Assistant</h3><p id="apply-modal-subtitle" class="text-secondary-ui" style="font-size: 12px; margin-top: 2px;">Intelligent ATS &amp; Platform Flow Resolver</p></div>
+        </div>
+        <button type="button" id="btn-close-apply-modal" class="close-btn" aria-label="Close">&times;</button>
+      </div>
+      <div class="apply-modal-body" style="padding: 16px 20px;">
+        <div class="apply-job-header-card">
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px;">
+            <div>
+              <h3 id="apply-job-title" class="text-primary-ui" style="font-size: 15px; font-weight: 700; margin-bottom: 3px;">Role Title</h3>
+              <div class="text-secondary-ui" style="font-size: 12.5px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <strong id="apply-job-company">Company</strong><span>&middot;</span><span id="apply-job-location">Location</span><span>&middot;</span><span id="apply-job-salary" class="text-success-ui" style="font-weight: 600;">Salary</span>
+              </div>
+            </div>
+            <div id="apply-type-badge-container"><span id="apply-type-badge" class="badge badge-primary">EXTERNAL ATS</span></div>
+          </div>
+        </div>
+        <div id="apply-alert-box" class="apply-alert-banner" style="display: none;"><div id="apply-alert-icon" aria-hidden="true">!</div><div id="apply-alert-text">Platform authentication or verification detected.</div></div>
+        <div id="trust-panel-container" class="apply-section"><div class="text-muted-ui" style="font-size: 12px;">Loading trust verification, score breakdown, and canonical salary...</div></div>
+        <div class="apply-section"><div class="apply-section-header"><span>Application Workflow Guide (<span id="apply-platform-name">Platform</span>)</span></div><ol id="apply-steps-list" class="apply-steps-timeline"></ol></div>
+        <div class="apply-section">
+          <div class="apply-section-header" style="justify-content: space-between;"><span>Preserved Application Data &amp; Tailored Pitch</span><button type="button" id="btn-copy-pitch" class="btn btn-secondary btn-xs">Copy Pitch</button></div>
+          <textarea id="apply-preserved-pitch" class="paste-textarea" style="height: 88px; font-size: 12px;" readonly></textarea>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; flex-wrap: wrap; gap: 8px;"><div id="apply-skills-tags" class="job-skills"></div><button type="button" id="btn-copy-skills" class="btn btn-secondary btn-xs">Copy Skills</button></div>
+        </div>
+        <div class="apply-canonical-preview"><span class="text-muted-ui" style="font-size: 12px; font-weight: 700;">Destination:</span><span id="apply-canonical-url-text" class="canonical-url-link">https://...</span></div>
+        <div id="apply-fallback-links" class="apply-fallback-row" style="display: none;"></div>
+      </div>
+      <div class="modal-footer" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border-subtle); background: var(--bg-elevated);">
+        <div style="display: flex; gap: 8px;"><button type="button" id="btn-apply-mark-applied" class="btn btn-secondary btn-sm">Mark Applied</button><button type="button" id="btn-apply-mark-planning" class="btn btn-secondary btn-sm">Plan to Apply</button></div>
+        <div style="display: flex; gap: 8px;"><button type="button" id="btn-cancel-apply" class="btn btn-secondary btn-sm">Close</button><a id="btn-proceed-application" href="#" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" class="btn btn-primary btn-sm">Proceed to Application &#8599;</a></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="resume-modal" class="modal-backdrop">
+    <div class="modal-window">
+      <div class="modal-header"><div><h3>Import CV / Resume &amp; Skill-Gap Analysis</h3><p class="text-muted-ui" style="font-size: 12px; margin-top: 2px;">Extracts skills &amp; experience and benchmarks against market demand</p></div><button type="button" id="btn-close-resume-modal" class="close-btn" aria-label="Close">&times;</button></div>
+      <div class="form-group"><label for="resume-file-input">Upload .txt/.md CV or paste resume text below:</label><input type="file" id="resume-file-input" accept=".txt,.md" class="form-input"></div>
+      <textarea id="resume-paste-text" class="paste-textarea" style="height:150px;" placeholder="Paste your CV/resume text here..."></textarea>
+      <div id="resume-parse-result" class="surface-well text-success-ui" style="display:none; margin-bottom:10px; font-size:12px;"></div>
+      <div style="display:flex; justify-content:flex-end; gap:8px;"><button type="button" id="btn-cancel-resume" class="btn btn-secondary">Close</button><button type="button" id="btn-submit-resume" class="btn btn-primary">Extract &amp; Apply to Profile</button></div>
+    </div>
+  </div>
+
+  <div id="company-detail-modal" class="modal-backdrop">
+    <div class="modal-window apply-modal-window">
+      <div class="modal-header"><div><h3 id="company-modal-title">Company Profile</h3><p id="company-modal-subtitle" class="text-muted-ui" style="font-size: 12px; margin-top: 2px;">Live verified openings &amp; hiring profile</p></div><button type="button" id="btn-close-company-modal" class="close-btn" aria-label="Close">&times;</button></div>
+      <div id="company-modal-body" style="padding:16px 20px; max-height:70vh; overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <script src="/autocomplete.js?v=4.3.0"></script>
+  <script src="/app.js?v=4.3.0"></script>
 </body>
 </html>

@@ -114,26 +114,46 @@ const SALARY_PRESETS = {
 };
 
 function applyTheme(theme) {
-  const next = theme === "light" ? "light" : "dark";
+  const next = theme === "dark" ? "dark" : "light";
   document.documentElement.setAttribute("data-theme", next);
   try { localStorage.setItem("ja_theme", next); } catch (e) {}
   const btn = document.getElementById("btn-theme-toggle");
   const label = document.getElementById("theme-toggle-label");
-  if (btn) btn.setAttribute("aria-pressed", next === "light" ? "true" : "false");
-  if (label) label.textContent = next === "light" ? "Obsidian" : "Daylight";
+  if (btn) btn.setAttribute("aria-pressed", next === "dark" ? "true" : "false");
+  if (label) label.textContent = next === "dark" ? "Daylight Studio" : "Dark Mode";
 }
 
 function initThemeToggle() {
-  const current = document.documentElement.getAttribute("data-theme") || "dark";
+  const current = document.documentElement.getAttribute("data-theme") || "light";
   applyTheme(current);
   const btn = document.getElementById("btn-theme-toggle");
   if (btn && !btn.dataset.themeBound) {
     btn.dataset.themeBound = "true";
     btn.addEventListener("click", () => {
-      const active = document.documentElement.getAttribute("data-theme") || "dark";
-      applyTheme(active === "light" ? "dark" : "light");
+      const active = document.documentElement.getAttribute("data-theme") || "light";
+      applyTheme(active === "dark" ? "light" : "dark");
     });
   }
+}
+
+function renderCompanyMonogram(name) {
+  const clean = String(name || "Co").trim();
+  const words = clean.split(/[\s.&-]+/).filter(Boolean);
+  const initials = (words.length >= 2 ? (words[0][0] + words[1][0]) : clean.slice(0, 2)).toUpperCase();
+  const tones = [
+    "background:#eef2ff;color:#3730a3;border-color:#c7d2fe;",
+    "background:#ecfdf5;color:#065f46;border-color:#a7f3d0;",
+    "background:#fff7ed;color:#9a3412;border-color:#fed7aa;",
+    "background:#f0f9ff;color:#075985;border-color:#bae6fd;",
+    "background:#fdf2f8;color:#9d174d;border-color:#fbcfe8;",
+    "background:#f4f4f1;color:#111110;border-color:#d6d6d0;"
+  ];
+  let hash = 0;
+  for (let i = 0; i < clean.length; i++) hash = ((hash << 5) - hash) + clean.charCodeAt(i);
+  const tone = document.documentElement.getAttribute("data-theme") === "dark"
+    ? ""
+    : tones[Math.abs(hash) % tones.length];
+  return `<span class="company-monogram" style="${tone}" aria-hidden="true">${escapeHtml(initials || "JA")}</span>`;
 }
 
 function updateSalarySliderFill(val) {
@@ -965,12 +985,16 @@ function renderJobsTable(results, diagnostics = null) {
     return `
       <tr>
         <td>
-          <div class="job-title" style="cursor: pointer;" onclick="openApplyFlowModal('${safeJobId}')" title="Click to view application flow and details">${escapeHtml(job.title)} ${sampleBadge}</div>
-          <div class="job-skills">${(job.skills_required || []).slice(0, 4).map(s => `<span class="skill-tag">${escapeHtml(s)}</span>`).join("")}</div>
-          <div style="font-size: 10px; color: var(--text-muted); margin-top: 4px;">Source: ${sourceLabel} · ${escapeHtml(job.experience_level || "Unknown")}</div>
+          <div class="job-row-main">
+            ${renderCompanyMonogram(job.company.name)}
+            <div>
+              <div class="job-title" style="cursor: pointer;" onclick="openApplyFlowModal('${safeJobId}')" title="Click to view application flow and details">${escapeHtml(job.title)} ${sampleBadge}</div>
+              <div class="text-secondary-ui" style="font-size: 12.5px; font-weight: 500;">${escapeHtml(job.company.name)} &middot; ${sourceLabel} &middot; ${escapeHtml(job.experience_level || "Unknown")}</div>
+              <div class="job-skills">${(job.skills_required || []).slice(0, 4).map(s => `<span class="skill-tag">${escapeHtml(s)}</span>`).join("")}</div>
+            </div>
+          </div>
         </td>
         <td>
-          <div class="company-name">${escapeHtml(job.company.name)}</div>
           <span class="company-tier tier-${tierSlug}">${tierRaw}</span>
         </td>
         <td>
@@ -979,7 +1003,7 @@ function renderJobsTable(results, diagnostics = null) {
         </td>
         <td>
           ${eligBadge}
-          <div style="font-size: 10px; color: var(--text-muted); max-width: 140px; margin-top: 2px;">${escapeHtml(elig.reason)}</div>
+          <div class="text-muted-ui" style="font-size: 12px; max-width: 150px; margin-top: 3px;">${escapeHtml(elig.reason)}</div>
         </td>
         <td>${salaryDisplay}</td>
         <td>
@@ -987,12 +1011,12 @@ function renderJobsTable(results, diagnostics = null) {
         </td>
         <td>
           <button type="button" class="apply-btn-direct" onclick="openApplyFlowModal('${safeJobId}')" title="Launch intelligent application assistant for ${escapeHtml(job.title)}">
-            Apply Now ↗
+            Apply &#8599;
           </button>
         </td>
         <td>
-          <button class="btn btn-secondary btn-sm" onclick="openTrackModal('${safeJobId}')">
-            📌 Track
+          <button type="button" class="btn btn-secondary btn-sm" onclick="openTrackModal('${safeJobId}')">
+            Track
           </button>
         </td>
       </tr>
@@ -2213,12 +2237,15 @@ async function loadCompaniesView() {
     container.innerHTML = companies.map(c => `
       <div class="job-card">
         <div>
-          <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px;">
-            <h3 class="text-primary-ui" style="font-size: 16px; font-weight: 700; margin: 0;">${escapeHtml(c.name)}</h3>
+          <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px;">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              ${renderCompanyMonogram(c.name)}
+              <div>
+                <h3 class="text-primary-ui" style="font-size: 15.5px; font-weight: 700; margin: 0;">${escapeHtml(c.name)}</h3>
+                <div class="text-accent-ui" style="font-size: 12px; font-weight: 600;">${escapeHtml(c.industry || 'Technology')}</div>
+              </div>
+            </div>
             <span class="company-tier tier-${(c.tier || 'sme').toLowerCase().replace(/[^a-z]/g, '-')}">${escapeHtml(c.tier || 'Corporate')}</span>
-          </div>
-          <div class="text-accent-ui" style="font-size: 12px; font-weight: 600; margin-bottom: 8px;">
-            ${escapeHtml(c.industry || 'Technology')}
           </div>
           <div class="text-secondary-ui" style="font-size: 12.5px; margin-bottom: 12px; line-height: 1.5;">
             <strong>Typical Roles:</strong> ${escapeHtml((c.typical_roles || []).join(', '))}

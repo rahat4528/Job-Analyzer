@@ -1,34 +1,19 @@
-# Design System — AI Job Market Analytics (v4.2)
+# Design System — AI Job Market Analytics (v4.3)
 
 ## Mode & Visual Direction
-- **Mode**: Operate (high-density product intelligence workspace across 10 interactive views)
-- **Visual World**: Dual-theme Obsidian & Deep Teal dark default (`[data-theme="dark"]`) paired with Daylight Executive stone-paper light mode (`[data-theme="light"]`), toggled via header control `#btn-theme-toggle` and persisted in `localStorage("ja_theme")`.
+- **Mode**: Operate (gallery-clean editorial career intelligence studio inspired by clean daylight Swiss-grid design tools)
+- **Visual World**: Default **Daylight Studio** (`[data-theme="light"]`, warm `#f8f8f6` canvas, pure `#ffffff` cards, `1px` hairlines `#e6e6e2`, `#111110` primary ink pill CTAs) with optional **Dark Studio** (`[data-theme="dark"]`, `#0d0e11` canvas, `#14161b` surface, `#f4f4f2` chalk-white ink pill CTAs) via `#btn-theme-toggle`.
 
-## Palette Tokens
+## Layout Architecture
+- **App Shell (`.app-shell`)**: Persistent sticky `244px` left workspace navigation rail (Discovery, Pipeline, Intelligence groups + rail utilities & theme toggle) paired with a fluid main stage featuring a unified pill search bar (`hero-search-box`), tactile pill presets (`quick-chip`), and deterministic 34px company monogram tiles (`renderCompanyMonogram`).
+- **Responsive**: Collapses smoothly below `960px` into a single-column top nav + stacked filter/feed layout, and below `768px` transforms tabular job rows into structured cards.
 
-### Dark Mode (`:root`, `[data-theme="dark"]`)
-- **Canvas**: `#0b0f14` (`--bg-canvas`)
-- **Primary Surface**: `#121821` (`--bg-surface`)
-- **Elevated Control / Card Well**: `#171f2b` (`--bg-elevated`)
-- **Input Background**: `#0e141c` (`--bg-input`)
-- **Borders**: `#232d3b` (`--border-subtle`), `#334257` (`--border-control`)
-- **Ink**: `#f1f5f9` (`--text-primary`), `#adbbc9` (`--text-secondary`), `#7f90a6` (`--text-muted`)
-- **Primary Accent**: `#0f766e` (`--accent`, WCAG AA 5.45:1 contrast with `#ffffff` button ink), `#34d399` (`--accent-text` for text on dark surfaces)
-
-### Light Mode (`[data-theme="light"]`)
-- **Canvas**: `#f5f6f4` (`--bg-canvas`)
-- **Primary Surface**: `#ffffff` (`--bg-surface`)
-- **Elevated Control / Card Well**: `#eff2f5` (`--bg-elevated`)
-- **Borders**: `#dde3ea` (`--border-subtle`), `#b5c0ce` (`--border-control`)
-- **Ink**: `#0f172a` (`--text-primary`), `#334155` (`--text-secondary`), `#526378` (`--text-muted`)
-- **Primary Accent**: `#0f766e` (`--accent` & `--accent-text`, WCAG AA >= 5.4:1 contrast across buttons and surface text)
+## Palette Tokens & Contrast
+- **Light Mode**: `--bg-canvas: #f8f8f6`, `--bg-surface: #ffffff`, `--bg-elevated: #f2f2ef`, `--text-primary: #111110` (~18:1), `--text-muted: #6c6c65` (>5:1 WCAG AA), `--accent: #111110` / `--accent-fg: #ffffff` (18.8:1), `--accent-text: #0f766e`.
+- **Dark Mode**: `--bg-canvas: #0d0e11`, `--bg-surface: #14161b`, `--bg-elevated: #1c1f26`, `--text-primary: #f4f4f2`, `--text-muted: #8d93a1`, `--accent: #f4f4f2` / `--accent-fg: #111110` (17.4:1), `--accent-text: #34d399`.
+- **Semantic States Only**: Emerald (`#047857` / `#34d399`), Sky (`#0369a1` / `#38bdf8`), Amber (`#b45309` / `#fbbf24`), and Rose (`#be123c` / `#fb7185`) are reserved strictly for status/eligibility/badges.
 
 ## Typography
 - **UI Sans**: `Manrope`, `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` (`--font-sans`)
 - **Data / Monospace**: `IBM Plex Mono`, `ui-monospace, SFMono-Regular, Menlo, monospace` (`--font-mono`)
-- **Numerals**: `font-variant-numeric: tabular-nums` enforced across salaries, KPI metrics, scores, and analytics tables.
-- **Legibility Floor**: `12px` minimum functional label/badge floor, `14px` body base, no skipped heading hierarchy.
-
-## Browser UI, Accessibility & Blocked-Site Resilience
-- Paired `color-scheme`, `::selection`, `accent-color`, `scrollbar-color`, `:focus-visible`, `@media (prefers-reduced-motion: reduce)`, and `@media (forced-colors: active)`.
-- External links use `rel="noopener noreferrer" referrerpolicy="no-referrer"`, paired with `fallback_urls` in `ApplicationResolution` and wildcard Vercel preview CORS regex + explicit CSP directives in `app.py`.
+- **Numerals & Floor**: `font-variant-numeric: tabular-nums` enforced across salaries, KPI metrics, scores, and counts; `12px` functional badge/label floor.

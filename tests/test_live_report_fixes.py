@@ -216,7 +216,7 @@ def test_robots_security_headers_version_and_source_health():
 
     hz = client.get("/healthz")
     assert hz.status_code == 200
-    assert hz.json()["version"] == "4.2.0"
+    assert hz.json()["version"] == "4.3.0"
 
     sh = client.get("/api/sources/health")
     assert sh.status_code == 200
